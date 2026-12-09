@@ -8,8 +8,8 @@
   },
   "routes": [
     {
-      "pattern": "attendance.actcorps.tech",
-      "custom_domain": true
+      "pattern": "attendance.actcorps.tech/*",
+      "zone_name": "actcorps.tech"
     }
   ]
 }
