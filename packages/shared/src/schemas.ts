@@ -1,0 +1,151 @@
+import { z } from 'zod';
+
+export const loginSchema = z.object({
+  username: z.string().trim().min(1, 'Username is required').max(64),
+  password: z.string().min(1, 'Password is required').max(128),
+});
+
+export type LoginInput = z.infer<typeof loginSchema>;
+
+export const createUserSchema = z.object({
+  username: z
+    .string()
+    .trim()
+    .min(2, 'Username must be at least 2 characters')
+    .max(50)
+    .regex(/^[a-zA-Z0-9._-]+$/, 'Username can only contain letters, numbers, dots, underscores, and hyphens'),
+  password: z.string().min(6, 'Password must be at least 6 characters').max(128),
+  displayName: z.string().trim().min(1, 'Display name is required').max(100),
+  role: z.enum(['admin', 'kiosk']),
+  assignedCluster: z.string().trim().min(1).max(100).nullable().optional(),
+  isActive: z.boolean().optional().default(true),
+});
+
+export type CreateUserInput = z.infer<typeof createUserSchema>;
+
+export const updateUserSchema = z.object({
+  displayName: z.string().trim().min(1).max(100).optional(),
+  password: z.string().min(6, 'Password must be at least 6 characters').max(128).optional(),
+  role: z.enum(['admin', 'kiosk']).optional(),
+  assignedCluster: z.string().trim().min(1).max(100).nullable().optional(),
+  isActive: z.boolean().optional(),
+});
+
+export type UpdateUserInput = z.infer<typeof updateUserSchema>;
+
+export const regionSchema = z.object({
+  name: z.string().trim().min(1, 'Region name is required').max(80),
+  isActive: z.boolean().optional().default(true),
+});
+
+export type RegionInput = z.infer<typeof regionSchema>;
+
+export const updateRegionSchema = z.object({
+  name: z.string().trim().min(1, 'Region name is required').max(80).optional(),
+  isActive: z.boolean().optional(),
+});
+
+export type UpdateRegionInput = z.infer<typeof updateRegionSchema>;
+
+export const kidInfoSchema = z.object({
+  name: z.string().trim().max(120).default(''),
+  ageBracket: z.string().trim().max(40).default(''),
+});
+
+export const otherPersonSchema = z.object({
+  name: z.string().trim().min(1, 'Name is required').max(120),
+  relation: z.string().trim().max(60).default(''),
+});
+
+export const createWalkInSchema = z.object({
+  empId: z.string().trim().min(1, 'Employee ID is required').max(40),
+  name: z.string().trim().min(1, 'Employee name is required').max(150),
+  cluster: z.string().trim().min(1, 'Region is required').max(80),
+  eligibility: z.enum(['Eligible', 'Not Eligible']).default('Not Eligible'),
+  eligibleChildrenCount: z.number().int().min(0).max(3).optional().default(0),
+  expectedCount: z.number().int().min(0).max(10).optional().default(0),
+  kids: z.array(kidInfoSchema).max(3).optional().default([]),
+});
+
+export type CreateWalkInInput = z.infer<typeof createWalkInSchema>;
+
+export const updateEmployeeSchema = z.object({
+  name: z.string().trim().min(1).max(150).optional(),
+  cluster: z.string().trim().min(1).max(80).optional(),
+  eligibility: z.enum(['Eligible', 'Not Eligible']).optional(),
+  eligibleChildrenCount: z.number().int().min(0).max(3).optional(),
+  expectedCount: z.number().int().min(0).max(10).optional(),
+  kids: z.array(kidInfoSchema).max(3).optional(),
+});
+
+export type UpdateEmployeeInput = z.infer<typeof updateEmployeeSchema>;
+
+export const saveAttendanceSchema = z
+  .object({
+    employee: z.boolean().default(false),
+    spouse: z.boolean().default(false),
+    kid1: z.boolean().default(false),
+    kid2: z.boolean().default(false),
+    kid3: z.boolean().default(false),
+    kidNames: z
+      .object({
+        kid1: z.string().trim().max(120).optional(),
+        kid2: z.string().trim().max(120).optional(),
+        kid3: z.string().trim().max(120).optional(),
+      })
+      .optional()
+      .default({}),
+    others: z.array(otherPersonSchema).max(20).optional().default([]),
+    expectedVersion: z.number().int().min(0).nullable().optional(),
+    forceOverwrite: z.boolean().optional().default(false),
+  })
+  .superRefine((data, ctx) => {
+    if (data.kid1 && !data.kidNames?.kid1?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Name is required when Child 1 is marked present',
+        path: ['kidNames', 'kid1'],
+      });
+    }
+    if (data.kid2 && !data.kidNames?.kid2?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Name is required when Child 2 is marked present',
+        path: ['kidNames', 'kid2'],
+      });
+    }
+    if (data.kid3 && !data.kidNames?.kid3?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Name is required when Child 3 is marked present',
+        path: ['kidNames', 'kid3'],
+      });
+    }
+    const anyBase = data.employee || data.spouse || data.kid1 || data.kid2 || data.kid3;
+    const validOthers = (data.others || []).filter((o) => o.name.trim().length > 0);
+    if (!anyBase && validOthers.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'At least one family member or other attendee must be marked present',
+        path: ['employee'],
+      });
+    }
+  });
+
+export type SaveAttendanceInput = z.infer<typeof saveAttendanceSchema>;
+
+export const importCommitSchema = z.object({
+  previewId: z.string().min(1, 'Preview ID is required'),
+  mode: z.enum(['merge', 'replace']),
+});
+
+export type ImportCommitInput = z.infer<typeof importCommitSchema>;
+
+export const resetEventSchema = z.object({
+  mode: z.enum(['attendance_only', 'full_event']),
+  confirmation: z.literal('RESET', {
+    message: 'Type RESET to confirm this action',
+  }),
+});
+
+export type ResetEventInput = z.infer<typeof resetEventSchema>;
