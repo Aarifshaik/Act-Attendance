@@ -1,0 +1,16 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+  "name": "markme-attendance",
+  "compatibility_date": "2026-04-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  }
+  // Uncomment once actcorps.tech is an active zone in this Cloudflare account:
+  // ,"routes": [
+  //   {
+  //     "pattern": "attendance.actcorps.tech",
+  //     "custom_domain": true
+  //   }
+  // ]
+}

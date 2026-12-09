@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "concurrently -n api,web -c blue,magenta \"npm run dev -w @markme/api\" \"npm run dev -w @markme/web\"",
     "build": "npm run build -w @markme/shared && npm run build -w @markme/api && npm run build -w @markme/web",
+    "deploy:web": "npm run build -w @markme/shared && npm run build -w @markme/web && npm run deploy -w @markme/web",
     "typecheck": "npm run typecheck -w @markme/shared && npm run typecheck -w @markme/api && npm run typecheck -w @markme/web",
     "test": "npm test -w @markme/shared && npm test -w @markme/api && npm test -w @markme/web"
   },
