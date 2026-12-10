@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { parse as parseCsv } from 'csv-parse/sync';
-import { readSheet, type CellValue as ReadCellValue } from 'read-excel-file/node';
+import readXlsxFile, { type CellValue as ReadCellValue } from 'read-excel-file/node';
 import writeXlsxFile, { type Row as WriteRow, type Sheet as WriteSheet } from 'write-excel-file/node';
 import {
   calculateClusterStats,
@@ -15,18 +15,22 @@ import {
 import { BadRequestError } from '../utils/errors.js';
 
 export const CANONICAL_TEMPLATE_HEADERS = [
-  'Emp-ID',
-  'Employee-Name',
-  'Cluster(Location)',
+  'Emp ID',
+  'Employee Name',
+  'Cluster',
   'Eligibility (Yes/No)',
-  'Eligible-Children-Count',
-  'Expected-Count',
-  'Kid-1-Name',
-  'Kid-1-Age-bracket',
-  'Kid-2-Name',
-  'Kid-2-Age-bracket',
-  'Kid-3-Name',
-  'Kid-3-Age-bracket',
+  'Expected Count',
+  'Kid 1 Name',
+  'Kid 1 Age bracket',
+  'Kid 2 Name',
+  'Kid 2 Age bracket',
+  'Kid 3 Name',
+  'Kid 3 Age bracket',
+  'Final Eligible kids',
+  '0-3 Years',
+  '4-7 Years',
+  '8-14 Years',
+  'Above 14 Years',
 ] as const;
 
 type CanonicalField =
@@ -34,14 +38,18 @@ type CanonicalField =
   | 'name'
   | 'cluster'
   | 'eligibility'
-  | 'eligibleChildrenCount'
   | 'expectedCount'
   | 'kid1Name'
   | 'kid1Age'
   | 'kid2Name'
   | 'kid2Age'
   | 'kid3Name'
-  | 'kid3Age';
+  | 'kid3Age'
+  | 'eligibleChildrenCount'
+  | 'age0to3'
+  | 'age4to7'
+  | 'age8to14'
+  | 'ageAbove14';
 
 const HEADER_ALIAS_MAP: Record<string, CanonicalField> = {
   empid: 'empId',
@@ -62,11 +70,6 @@ const HEADER_ALIAS_MAP: Record<string, CanonicalField> = {
   eligibilityyesno: 'eligibility',
   eligibility: 'eligibility',
   eligible: 'eligibility',
-
-  eligiblechildrencount: 'eligibleChildrenCount',
-  eligiblechildren: 'eligibleChildrenCount',
-  childrencount: 'eligibleChildrenCount',
-  kidscount: 'eligibleChildrenCount',
 
   expectedcount: 'expectedCount',
   expected: 'expectedCount',
@@ -91,7 +94,27 @@ const HEADER_ALIAS_MAP: Record<string, CanonicalField> = {
   kid3age: 'kid3Age',
   child3agebracket: 'kid3Age',
   child3age: 'kid3Age',
+
+  finaleligiblekids: 'eligibleChildrenCount',
+  eligiblechildrencount: 'eligibleChildrenCount',
+  eligiblechildren: 'eligibleChildrenCount',
+  childrencount: 'eligibleChildrenCount',
+  kidscount: 'eligibleChildrenCount',
+
+  '03years': 'age0to3',
+  '47years': 'age4to7',
+  '814years': 'age8to14',
+  above14years: 'ageAbove14',
 };
+
+const REQUIRED_IMPORT_FIELDS: Array<{ field: CanonicalField; label: string }> = [
+  { field: 'empId', label: 'Emp ID' },
+  { field: 'name', label: 'Employee Name' },
+  { field: 'cluster', label: 'Cluster' },
+  { field: 'eligibility', label: 'Eligibility (Yes/No)' },
+  { field: 'expectedCount', label: 'Expected Count' },
+  { field: 'eligibleChildrenCount', label: 'Final Eligible kids' },
+];
 
 function normalizeHeaderKey(header: string): string {
   return header.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -109,24 +132,74 @@ function extractExcelCellText(value: ReadCellValue | null | undefined): string {
   return String(value).trim();
 }
 
-function parseEligibilityValue(raw: string, rowNum: number, warnings: string[]): EligibilityStatus {
+function parseStrictEligibilityValue(raw: string): EligibilityStatus | null {
   const normalized = raw.trim().toLowerCase();
+  if (!normalized) return null;
   if (['eligible', 'yes', 'y', 'true', '1'].includes(normalized)) {
     return 'Eligible';
   }
-  if (['not eligible', 'ineligible', 'no', 'n', 'false', '0', ''].includes(normalized)) {
+  if (['not eligible', 'ineligible', 'no', 'n', 'false', '0'].includes(normalized)) {
     return 'Not Eligible';
   }
-  warnings.push(`Row ${rowNum}: Unrecognized eligibility "${raw}", defaulting to Not Eligible`);
-  return 'Not Eligible';
+  return null;
 }
 
 function parseNonNegativeInt(raw: string): number | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   const num = Number(trimmed);
-  if (!Number.isFinite(num)) return null;
-  return Math.max(0, Math.round(num));
+  if (!Number.isFinite(num) || num < 0 || !Number.isInteger(num)) return null;
+  return num;
+}
+
+interface HeaderAnalysis {
+  matchedFields: Set<CanonicalField>;
+  missingRequired: string[];
+  hasRequiredHeaders: boolean;
+}
+
+function analyzeHeaders(headers: string[]): HeaderAnalysis {
+  const matchedFields = new Set<CanonicalField>();
+  for (const h of headers) {
+    const field = mapHeaderToField(h);
+    if (field) matchedFields.add(field);
+  }
+  const missingRequired = REQUIRED_IMPORT_FIELDS.filter(
+    (req) => !matchedFields.has(req.field)
+  ).map((req) => req.label);
+
+  return {
+    matchedFields,
+    missingRequired,
+    hasRequiredHeaders: missingRequired.length === 0,
+  };
+}
+
+function findHeaderRowIndex(
+  rows: ReadonlyArray<ReadonlyArray<ReadCellValue | null | undefined>>
+): number {
+  let fallbackIndex = -1;
+  let bestIndex = -1;
+  let bestMatched = 0;
+
+  const limit = Math.min(rows.length, 15);
+  for (let r = 0; r < limit; r++) {
+    const row = rows[r] ?? [];
+    const texts = row.map((c) => extractExcelCellText(c)).filter(Boolean);
+    if (texts.length === 0) continue;
+    if (fallbackIndex === -1) fallbackIndex = r;
+
+    const analysis = analyzeHeaders(texts);
+    if (analysis.hasRequiredHeaders) {
+      return r;
+    }
+    if (analysis.matchedFields.size > bestMatched) {
+      bestMatched = analysis.matchedFields.size;
+      bestIndex = r;
+    }
+  }
+
+  return bestMatched >= 2 ? bestIndex : fallbackIndex;
 }
 
 export interface ParsedSpreadsheetResult {
@@ -145,9 +218,31 @@ export async function parseEmployeeSpreadsheet(
 ): Promise<ParsedSpreadsheetResult> {
   const ext = path.extname(filename).toLowerCase();
   const rawRows: Array<Record<string, string>> = [];
+  let headerOffset = 2;
 
   if (ext === '.csv') {
     const text = buffer.toString('utf8');
+    const headerMatrix = parseCsv(text, {
+      bom: true,
+      skip_empty_lines: true,
+      trim: true,
+      to_line: 1,
+      relax_column_count: true,
+    }) as string[][];
+
+    const csvHeaders = (headerMatrix[0] ?? []).map((h) => String(h ?? '').trim()).filter(Boolean);
+    if (csvHeaders.length === 0) {
+      throw new BadRequestError('Uploaded CSV file is empty or missing header row', 'EMPTY_IMPORT_FILE');
+    }
+
+    const analysis = analyzeHeaders(csvHeaders);
+    if (!analysis.hasRequiredHeaders) {
+      throw new BadRequestError(
+        `Missing required column(s): ${analysis.missingRequired.join(', ')}. Expected Welcome List - 2026 format headers.`,
+        'MISSING_REQUIRED_HEADERS'
+      );
+    }
+
     const parsed = parseCsv(text, {
       columns: true,
       bom: true,
@@ -158,55 +253,114 @@ export async function parseEmployeeSpreadsheet(
 
     for (const record of parsed) {
       const normalized: Record<string, string> = {};
-      for (const [key, val] of Object.entries(record)) {
-        normalized[key] = val === null || val === undefined ? '' : String(val).trim();
-      }
-      rawRows.push(normalized);
-    }
-  } else if (ext === '.xlsx') {
-    const rows = await readSheet(buffer);
-    if (rows.length === 0) {
-      throw new BadRequestError('Uploaded workbook has no data rows', 'EMPTY_WORKBOOK');
-    }
-
-    let headerRowIndex = -1;
-    const headersByCol = new Map<number, string>();
-
-    for (let r = 0; r < rows.length; r++) {
-      const row = rows[r] ?? [];
-      if (headerRowIndex === -1) {
-        for (let c = 0; c < row.length; c++) {
-          const text = extractExcelCellText(row[c]);
-          if (text) {
-            headersByCol.set(c, text);
-          }
-        }
-        if (headersByCol.size > 0) {
-          headerRowIndex = r;
-        }
-        continue;
-      }
-
-      const rowObj: Record<string, string> = {};
       let hasAnyValue = false;
-      for (const [colIndex, headerName] of headersByCol.entries()) {
-        const text = extractExcelCellText(row[colIndex]);
-        if (text) hasAnyValue = true;
-        rowObj[headerName] = text;
+      for (const [key, val] of Object.entries(record)) {
+        const str = val === null || val === undefined ? '' : String(val).trim();
+        if (str) hasAnyValue = true;
+        normalized[key] = str;
       }
       if (hasAnyValue) {
-        rawRows.push(rowObj);
+        rawRows.push(normalized);
       }
     }
+
+    if (rawRows.length === 0) {
+      throw new BadRequestError('Uploaded CSV contains headers but no employee data rows', 'EMPTY_IMPORT_FILE');
+    }
+  } else if (ext === '.xlsx') {
+    const sheets = await readXlsxFile(buffer);
+    if (sheets.length === 0) {
+      throw new BadRequestError('Uploaded workbook has no sheets', 'EMPTY_WORKBOOK');
+    }
+
+    interface SheetCandidate {
+      sheetName: string;
+      headerRowIndex: number;
+      analysis: HeaderAnalysis;
+      rows: Array<Record<string, string>>;
+    }
+
+    const candidates: SheetCandidate[] = [];
+
+    for (const sheetEntry of sheets) {
+      const rows = sheetEntry.data ?? [];
+      if (rows.length === 0) continue;
+
+      const headerRowIndex = findHeaderRowIndex(rows);
+      if (headerRowIndex === -1) continue;
+
+      const headerRow = rows[headerRowIndex] ?? [];
+      const headersByCol = new Map<number, string>();
+      for (let c = 0; c < headerRow.length; c++) {
+        const text = extractExcelCellText(headerRow[c]);
+        if (text) {
+          headersByCol.set(c, text);
+        }
+      }
+      if (headersByCol.size === 0) continue;
+
+      const analysis = analyzeHeaders(Array.from(headersByCol.values()));
+      const sheetRows: Array<Record<string, string>> = [];
+
+      for (let r = headerRowIndex + 1; r < rows.length; r++) {
+        const row = rows[r] ?? [];
+        const rowObj: Record<string, string> = {};
+        let hasAnyValue = false;
+        for (const [colIndex, headerName] of headersByCol.entries()) {
+          const text = extractExcelCellText(row[colIndex]);
+          if (text) hasAnyValue = true;
+          rowObj[headerName] = text;
+        }
+        if (hasAnyValue) {
+          sheetRows.push(rowObj);
+        }
+      }
+
+      candidates.push({
+        sheetName: sheetEntry.sheet,
+        headerRowIndex,
+        analysis,
+        rows: sheetRows,
+      });
+    }
+
+    if (candidates.length === 0) {
+      throw new BadRequestError('Uploaded workbook has no readable header or data rows', 'EMPTY_WORKBOOK');
+    }
+
+    const matchingCandidates = candidates.filter((c) => c.analysis.hasRequiredHeaders);
+    if (matchingCandidates.length === 0) {
+      const closest = [...candidates].sort(
+        (a, b) => b.analysis.matchedFields.size - a.analysis.matchedFields.size
+      )[0];
+      throw new BadRequestError(
+        `No worksheet contains all required columns (${REQUIRED_IMPORT_FIELDS.map((r) => r.label).join(', ')}). Closest sheet "${closest.sheetName}" is missing: ${closest.analysis.missingRequired.join(', ')}.`,
+        'MISSING_REQUIRED_HEADERS'
+      );
+    }
+
+    matchingCandidates.sort((a, b) => {
+      const aHasRows = a.rows.length > 0 ? 1 : 0;
+      const bHasRows = b.rows.length > 0 ? 1 : 0;
+      if (bHasRows !== aHasRows) return bHasRows - aHasRows;
+      return b.analysis.matchedFields.size - a.analysis.matchedFields.size;
+    });
+
+    const chosen = matchingCandidates[0];
+    if (chosen.rows.length === 0) {
+      throw new BadRequestError(
+        `Matching worksheet "${chosen.sheetName}" contains headers but no employee data rows`,
+        'EMPTY_IMPORT_FILE'
+      );
+    }
+
+    rawRows.push(...chosen.rows);
+    headerOffset = chosen.headerRowIndex + 2;
   } else {
     throw new BadRequestError(
       'Unsupported file format. Please upload a .csv or .xlsx file',
       'UNSUPPORTED_FILE_FORMAT'
     );
-  }
-
-  if (rawRows.length === 0) {
-    throw new BadRequestError('Uploaded file contains no data rows', 'EMPTY_IMPORT_FILE');
   }
 
   const warnings: string[] = [];
@@ -215,69 +369,104 @@ export async function parseEmployeeSpreadsheet(
   const regionSet = new Set<string>();
 
   for (let i = 0; i < rawRows.length; i++) {
-    const rowNum = i + 2;
+    const rowNum = i + headerOffset;
     const raw = rawRows[i];
 
     const mapped: Partial<Record<CanonicalField, string>> = {};
-    let hasExpectedCountColumn = false;
 
     for (const [header, val] of Object.entries(raw)) {
       const canonical = mapHeaderToField(header);
-      if (canonical) {
+      if (canonical && mapped[canonical] === undefined) {
         mapped[canonical] = val;
-        if (canonical === 'expectedCount') {
-          hasExpectedCountColumn = true;
-        }
       }
     }
 
     const empId = (mapped.empId ?? '').trim();
     const name = (mapped.name ?? '').trim();
     const cluster = (mapped.cluster ?? '').trim();
+    const rawEligibility = (mapped.eligibility ?? '').trim();
+    const rawExpectedCount = (mapped.expectedCount ?? '').trim();
+    const rawEligibleKids = (mapped.eligibleChildrenCount ?? '').trim();
 
-    if (!empId || !name || !cluster) {
-      const missingFields = [
-        !empId ? 'Emp-ID' : null,
-        !name ? 'Employee-Name' : null,
-        !cluster ? 'Cluster(Location)' : null,
-      ].filter(Boolean);
-      errors.push(`Row ${rowNum}: Missing required field(s): ${missingFields.join(', ')}`);
+    const eligibility = parseStrictEligibilityValue(rawEligibility);
+    const parsedExpected = parseNonNegativeInt(rawExpectedCount);
+    const parsedChildren = parseNonNegativeInt(rawEligibleKids);
+
+    const rowIssues: string[] = [];
+    if (!empId) rowIssues.push('Emp ID is required');
+    if (!name) rowIssues.push('Employee Name is required');
+    if (!cluster) rowIssues.push('Cluster is required');
+    if (!rawEligibility) {
+      rowIssues.push('Eligibility (Yes/No) is required');
+    } else if (!eligibility) {
+      rowIssues.push(`Eligibility "${rawEligibility}" is invalid (expected Eligible or Not Eligible)`);
+    }
+    if (!rawExpectedCount) {
+      rowIssues.push('Expected Count is required');
+    } else if (parsedExpected === null) {
+      rowIssues.push(`Expected Count "${rawExpectedCount}" must be a non-negative whole number`);
+    }
+    if (!rawEligibleKids) {
+      rowIssues.push('Final Eligible kids is required');
+    } else if (parsedChildren === null) {
+      rowIssues.push(`Final Eligible kids "${rawEligibleKids}" must be a non-negative whole number`);
+    }
+
+    if (rowIssues.length > 0 || !eligibility || parsedExpected === null || parsedChildren === null) {
+      errors.push(`Row ${rowNum}${empId ? ` (Emp ID ${empId})` : ''}: ${rowIssues.join('; ')}`);
       continue;
     }
 
-    const eligibility = parseEligibilityValue(mapped.eligibility ?? '', rowNum, warnings);
-    const parsedChildren = parseNonNegativeInt(mapped.eligibleChildrenCount ?? '');
-    const eligibleChildrenCount =
-      eligibility === 'Eligible' ? Math.min(3, parsedChildren ?? 0) : 0;
+    if (parsedChildren > 3) {
+      warnings.push(
+        `Row ${rowNum} (Emp ID ${empId}): Final Eligible kids (${parsedChildren}) exceeds max 3 slots; capped at 3`
+      );
+    }
 
-    const parsedExpected = hasExpectedCountColumn
-      ? parseNonNegativeInt(mapped.expectedCount ?? '')
-      : null;
+    let eligibleChildrenCount = Math.min(3, parsedChildren);
+    if (eligibility === 'Not Eligible' && eligibleChildrenCount > 0) {
+      warnings.push(
+        `Row ${rowNum} (Emp ID ${empId}): Not Eligible employee had Final Eligible kids=${eligibleChildrenCount}; forced to 0`
+      );
+      eligibleChildrenCount = 0;
+    }
 
-    const expectedCount =
-      parsedExpected !== null
-        ? parsedExpected
-        : eligibility === 'Eligible'
-          ? 2 + eligibleChildrenCount
-          : 0;
+    const expectedCount = parsedExpected;
 
     const kids: KidInfo[] = [];
-    const kidPairs: Array<[string, string]> = [
-      [mapped.kid1Name ?? '', mapped.kid1Age ?? ''],
-      [mapped.kid2Name ?? '', mapped.kid2Age ?? ''],
-      [mapped.kid3Name ?? '', mapped.kid3Age ?? ''],
+    const kidPairs: Array<[string, string, number]> = [
+      [mapped.kid1Name ?? '', mapped.kid1Age ?? '', 1],
+      [mapped.kid2Name ?? '', mapped.kid2Age ?? '', 2],
+      [mapped.kid3Name ?? '', mapped.kid3Age ?? '', 3],
     ];
 
-    for (const [kidName, kidAge] of kidPairs) {
+    for (const [kidName, kidAge, slotNum] of kidPairs) {
       const cleanName = /^(na|n\/a|-)$/i.test(kidName.trim()) ? '' : kidName.trim();
       const cleanAge = /^(na|n\/a|-)$/i.test(kidAge.trim()) ? '' : kidAge.trim();
+      if (cleanName && !cleanAge) {
+        warnings.push(`Row ${rowNum} (Emp ID ${empId}): Kid ${slotNum} Name "${cleanName}" is missing Kid ${slotNum} Age bracket`);
+      } else if (!cleanName && cleanAge) {
+        warnings.push(`Row ${rowNum} (Emp ID ${empId}): Kid ${slotNum} Age bracket "${cleanAge}" is missing Kid ${slotNum} Name`);
+      }
       if (cleanName || cleanAge) {
         kids.push({ name: cleanName, ageBracket: cleanAge });
       }
     }
 
+    const b0 = parseNonNegativeInt(mapped.age0to3 ?? '');
+    const b4 = parseNonNegativeInt(mapped.age4to7 ?? '');
+    const b8 = parseNonNegativeInt(mapped.age8to14 ?? '');
+    if (b0 !== null && b4 !== null && b8 !== null && eligibility === 'Eligible') {
+      const bracketSum = b0 + b4 + b8;
+      if (bracketSum !== parsedChildren) {
+        warnings.push(
+          `Row ${rowNum} (Emp ID ${empId}): Final Eligible kids (${parsedChildren}) differs from 0-3/4-7/8-14 total (${bracketSum})`
+        );
+      }
+    }
+
     if (rowsByEmpId.has(empId)) {
-      warnings.push(`Row ${rowNum}: Duplicate Emp-ID "${empId}" in file; keeping latest entry`);
+      warnings.push(`Row ${rowNum}: Duplicate Emp ID "${empId}" in file; keeping latest entry`);
     }
 
     regionSet.add(cluster);
@@ -333,32 +522,40 @@ function escapeCsvCell(value: unknown, isNumeric = false): string {
 export function buildTemplateCsv(): string {
   const sampleRows = [
     [
-      '10001',
-      'Aarav Sharma',
-      'Vijayawada',
+      '15146',
+      'Chanti Babu',
+      'Visakhapatnam',
       'Eligible',
-      '2',
-      '4',
-      'Ananya Sharma',
-      '4-7 Years',
-      'Kabir Sharma',
+      '3',
+      'Anoop Prakash',
       '8-14 Years',
       '',
       '',
+      '',
+      '',
+      '1',
+      '0',
+      '0',
+      '1',
+      '0',
     ],
     [
-      '10002',
-      'Meera Nair',
-      'Nellore',
+      '15229',
+      'GVS Ramakrishna',
+      'Vijayawada',
       'Not Eligible',
       '0',
+      'G Bhanu Teja',
+      'Above 14 Years',
+      'G Praneeth Sai Kumar',
+      'Above 14 Years',
+      '',
+      '',
       '0',
-      '',
-      '',
-      '',
-      '',
-      '',
-      '',
+      '0',
+      '0',
+      '0',
+      '2',
     ],
   ];
 
@@ -373,38 +570,48 @@ export async function buildTemplateWorkbook(): Promise<Buffer> {
   const data: WriteRow[] = [
     CANONICAL_TEMPLATE_HEADERS.map((h) => ({ value: h, fontWeight: 'bold' as const })),
     [
-      '10001',
-      'Aarav Sharma',
-      'Vijayawada',
+      '15146',
+      'Chanti Babu',
+      'Visakhapatnam',
       'Eligible',
-      2,
-      4,
-      'Ananya Sharma',
-      '4-7 Years',
-      'Kabir Sharma',
+      3,
+      'Anoop Prakash',
       '8-14 Years',
       '',
       '',
+      '',
+      '',
+      1,
+      0,
+      0,
+      1,
+      0,
     ],
     [
-      '10002',
-      'Meera Nair',
-      'Nellore',
+      '15229',
+      'GVS Ramakrishna',
+      'Vijayawada',
       'Not Eligible',
       0,
+      'G Bhanu Teja',
+      'Above 14 Years',
+      'G Praneeth Sai Kumar',
+      'Above 14 Years',
+      '',
+      '',
       0,
-      '',
-      '',
-      '',
-      '',
-      '',
-      '',
+      0,
+      0,
+      0,
+      2,
     ],
   ];
 
   return writeXlsxFile(data, {
-    sheet: 'Roster Template',
-    columns: CANONICAL_TEMPLATE_HEADERS.map(() => ({ width: 22 })),
+    sheet: 'Welcome List',
+    columns: CANONICAL_TEMPLATE_HEADERS.map((h) => ({
+      width: Math.max(15, h.length + 4),
+    })),
   }).toBuffer();
 }
 

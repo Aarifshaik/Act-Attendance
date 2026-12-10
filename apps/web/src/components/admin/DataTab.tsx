@@ -348,6 +348,9 @@ export function DataTab({ regions, onDataReloaded }: DataTabProps) {
                   <Badge variant="success">Valid: {preview.validRows}</Badge>
                   <Badge variant="secondary">Eligible: {preview.eligibleCount}</Badge>
                   <Badge variant="warning">Not Eligible: {preview.ineligibleCount}</Badge>
+                  {preview.errors.length > 0 && (
+                    <Badge variant="destructive">Errors: {preview.errors.length}</Badge>
+                  )}
                 </div>
                 <Button
                   type="button"
@@ -423,7 +426,7 @@ export function DataTab({ regions, onDataReloaded }: DataTabProps) {
                         <TableHead>Region</TableHead>
                         <TableHead>Eligibility</TableHead>
                         <TableHead className="text-right">Expected</TableHead>
-                        <TableHead className="text-right">Kids</TableHead>
+                        <TableHead className="text-right">Eligible Kids</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -443,7 +446,7 @@ export function DataTab({ regions, onDataReloaded }: DataTabProps) {
                             {row.expectedCount}
                           </TableCell>
                           <TableCell className="text-right tabular-nums">
-                            {row.kids.length}
+                            {row.eligibleChildrenCount}
                           </TableCell>
                         </TableRow>
                       ))}
@@ -452,11 +455,16 @@ export function DataTab({ regions, onDataReloaded }: DataTabProps) {
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-3 pt-1">
+              <div className="flex items-center justify-end gap-3 pt-1 flex-wrap">
+                {preview.errors.length > 0 && (
+                  <span className="text-xs text-destructive font-medium mr-auto">
+                    Fix {preview.errors.length} row error(s) in the file before committing.
+                  </span>
+                )}
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={isCommitting || preview.validRows === 0}
+                  disabled={isCommitting || preview.validRows === 0 || preview.errors.length > 0}
                   onClick={() => void handleCommit('merge')}
                 >
                   {isCommitting && <Loader2 className="animate-spin" data-icon="inline-start" />}
@@ -465,7 +473,7 @@ export function DataTab({ regions, onDataReloaded }: DataTabProps) {
                 <Button
                   type="button"
                   variant="destructive"
-                  disabled={isCommitting || preview.validRows === 0}
+                  disabled={isCommitting || preview.validRows === 0 || preview.errors.length > 0}
                   onClick={() => setConfirmReplaceOpen(true)}
                 >
                   {isCommitting && <Loader2 className="animate-spin" data-icon="inline-start" />}
@@ -643,7 +651,7 @@ export function DataTab({ regions, onDataReloaded }: DataTabProps) {
           if (!isResetting) setIsResetOpen(open);
         }}
       >
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive">
               <AlertTriangle className="size-5" aria-hidden="true" />
@@ -655,7 +663,7 @@ export function DataTab({ regions, onDataReloaded }: DataTabProps) {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex flex-col gap-3 max-h-[60vh] overflow-y-auto pr-1">
+          <div className="flex flex-col gap-2.5 max-h-[calc(100vh-11rem)] overflow-y-auto pr-1">
             {resetError && (
               <Alert variant="destructive">
                 <AlertCircle aria-hidden="true" />
@@ -664,7 +672,7 @@ export function DataTab({ regions, onDataReloaded }: DataTabProps) {
             )}
 
             {/* Toggle 1: Attendance */}
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2">
               <div className="flex flex-col gap-0.5 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <Label htmlFor="reset-attendance" className="font-medium cursor-pointer">
@@ -699,7 +707,7 @@ export function DataTab({ regions, onDataReloaded }: DataTabProps) {
             </div>
 
             {/* Toggle 2: Employees */}
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2">
               <div className="flex flex-col gap-0.5 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <Label htmlFor="reset-employees" className="font-medium cursor-pointer">
@@ -728,7 +736,7 @@ export function DataTab({ regions, onDataReloaded }: DataTabProps) {
             </div>
 
             {/* Toggle 3: Coupled Kiosk Users & Regions */}
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2">
               <div className="flex flex-col gap-0.5 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <Label htmlFor="reset-kiosk-regions" className="font-medium cursor-pointer">
@@ -762,7 +770,7 @@ export function DataTab({ regions, onDataReloaded }: DataTabProps) {
             </div>
 
             {/* Toggle 4: Audit Logs */}
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2">
               <div className="flex flex-col gap-0.5 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <Label htmlFor="reset-audit" className="font-medium cursor-pointer">
@@ -794,7 +802,7 @@ export function DataTab({ regions, onDataReloaded }: DataTabProps) {
             {/* Toggle 5: Everything (Complete DB Wipe & Reseed Admin) */}
             <div
               className={cn(
-                'flex items-center justify-between gap-3 rounded-lg border px-3.5 py-3 transition-colors',
+                'flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 transition-colors',
                 effectiveTargets.everything
                   ? 'border-destructive bg-destructive/10'
                   : 'border-destructive/40 bg-destructive/5'

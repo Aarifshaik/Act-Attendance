@@ -609,7 +609,7 @@ export function AttendanceModal({
   return (
     <TooltipProvider delayDuration={150}>
       <Dialog open={open && Boolean(activeEmployee && draft)} onOpenChange={onOpenChange}>
-        <DialogContent className="max-w-3xl p-0 overflow-hidden gap-0">
+        <DialogContent className="max-w-5xl p-0 overflow-hidden gap-0">
           {activeEmployee && draft && (
             <>
               <div className="border-b border-border px-6 py-4 bg-muted/35">
@@ -637,9 +637,9 @@ export function AttendanceModal({
                 </DialogHeader>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-0 max-h-[76vh] overflow-y-auto scroll-py-4">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-0 max-h-[calc(100vh-10rem)] overflow-y-auto scroll-py-4">
                 {/* Left Column: Info, Live Preview & Conflict Banner */}
-                <div className="md:col-span-5 bg-muted/20 border-b md:border-b-0 md:border-r border-border p-5 flex flex-col gap-4">
+                <div className="md:col-span-4 bg-muted/20 border-b md:border-b-0 md:border-r border-border p-5 flex flex-col gap-4">
                   {conflictLatest && (
                     <Alert variant="warning" className="flex-col items-stretch gap-3">
                       <div className="flex items-start gap-2.5">
@@ -795,7 +795,7 @@ export function AttendanceModal({
                 </div>
 
                 {/* Right Column: Switches & Dynamic Others */}
-                <div className="md:col-span-7 p-5 flex flex-col gap-5">
+                <div className="md:col-span-8 p-5 flex flex-col gap-5">
                   {!eligible && (
                     <Alert variant="destructive">
                       <AlertTriangle aria-hidden="true" />
@@ -1152,7 +1152,7 @@ export function AttendanceModal({
                                             setActiveTooltipKey(null);
                                             handleUpdateOther(other.uid, 'name', e.target.value);
                                           }}
-                                          className="h-8 bg-background flex-1 min-w-[120px]"
+                                          className="h-9 bg-background flex-1 min-w-[200px]"
                                         />
                                       </TooltipTrigger>
                                       {rowErr?.name && (
@@ -1187,7 +1187,7 @@ export function AttendanceModal({
                                             setActiveTooltipKey(null);
                                             handleUpdateOther(other.uid, 'relation', e.target.value);
                                           }}
-                                          className="h-8 bg-background w-32"
+                                          className="h-9 bg-background w-full sm:w-44"
                                         />
                                       </TooltipTrigger>
                                       {rowErr?.relation && (
@@ -1222,7 +1222,7 @@ export function AttendanceModal({
                                             setActiveTooltipKey(null);
                                             handleUpdateOther(other.uid, 'age', e.target.value);
                                           }}
-                                          className="h-8 bg-background w-16 tabular-nums"
+                                          className="h-9 bg-background w-20 tabular-nums"
                                         />
                                       </TooltipTrigger>
                                       {rowErr?.age && (

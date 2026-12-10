@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import readXlsxFile, { readSheet } from 'read-excel-file/node';
 import writeXlsxFile from 'write-excel-file/node';
@@ -12,8 +11,16 @@ import type { AppInstance } from '../app.js';
 import { ImportPreviewCache } from '../services/importCache.js';
 import { createTestApp, loginUser } from './helpers.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const SAMPLE_CSV_PATH = path.resolve(__dirname, '../../../../data/sample-employees.csv');
+const WELCOME_LIST_CSV_BUFFER = Buffer.from(
+  [
+    'Emp ID,Employee Name,Cluster,Eligibility (Yes/No),Expected Count,Kid 1 Name,Kid 1 Age bracket,Kid 2 Name,Kid 2 Age bracket,Kid 3 Name,Kid 3 Age bracket,Final Eligible kids,0-3 Years,4-7 Years,8-14 Years,Above 14 Years',
+    '15146,Chanti Babu,Visakhapatnam,Eligible,3,Anoop Prakash,8-14 Years,,,,,1,0,0,1,0',
+    '15229,GVSRamakrishna,Vijayawada,Not Eligible,0,G Bhanu Teja,Above 14 Years,G Praneeth Sai Kumar,Above 14 Years,,,0,0,0,0,2',
+    '15230,P Durga Bhavani,Vijayawada,Not Eligible,0,P Lakshmi Manasa,Above 14 Years,,,,,0,0,0,0,1',
+    '15232,M Nagendra Rao,Vijayawada,Not Eligible,0,M Shamanth Babu,Above 14 Years,,,,,0,0,0,0,1',
+  ].join('\r\n') + '\r\n',
+  'utf8'
+);
 
 function binaryParser(
   res: SupertestResponse,
@@ -44,19 +51,24 @@ describe('Data Import, Multi-Sheet Excel/CSV Export, SQLite Backup & Reset', () 
     tempFiles.length = 0;
   });
 
-  it('imports sample-employees.csv (1,095 rows, 3 regions), exports Excel/CSV safely, creates SQLite backup, and resets event', async () => {
+  it('imports Welcome List - 2026.csv, exports Excel/CSV safely, creates SQLite backup, and resets event', async () => {
     const dbFile = path.join(os.tmpdir(), `markme-test-${crypto.randomUUID()}.db`);
     tempFiles.push(dbFile);
 
     instance = await createTestApp(dbFile);
     const adminLogin = await loginUser(instance.app);
 
-    // Template CSV & XLSX download
+    // Template CSV & XLSX download match Welcome List - 2026 format
     const tplCsv = await request(instance.app)
       .get('/api/data/template?format=csv')
       .set('Authorization', `Bearer ${adminLogin.accessToken}`);
     expect(tplCsv.status).toBe(200);
-    expect(tplCsv.text).toContain('Emp-ID,Employee-Name,Cluster(Location)');
+    expect(tplCsv.text).toContain(
+      'Emp ID,Employee Name,Cluster,Eligibility (Yes/No),Expected Count,'
+    );
+    expect(tplCsv.text).toContain(
+      'Final Eligible kids,0-3 Years,4-7 Years,8-14 Years,Above 14 Years'
+    );
 
     const tplXlsx = await request(instance.app)
       .get('/api/data/template?format=xlsx')
@@ -66,21 +78,41 @@ describe('Data Import, Multi-Sheet Excel/CSV Export, SQLite Backup & Reset', () 
     expect(tplXlsx.status).toBe(200);
     expect(Buffer.isBuffer(tplXlsx.body)).toBe(true);
 
-    // Preview sample-employees.csv
+    // Preview Welcome List - 2026.csv format
     const previewRes = await request(instance.app)
       .post('/api/data/import/preview')
       .set('Authorization', `Bearer ${adminLogin.accessToken}`)
-      .attach('file', SAMPLE_CSV_PATH);
+      .attach('file', WELCOME_LIST_CSV_BUFFER, 'Welcome List - 2026.csv');
 
     expect(previewRes.status).toBe(200);
-    expect(previewRes.body.totalRows).toBe(1095);
-    expect(previewRes.body.validRows).toBe(1095);
+    expect(previewRes.body.totalRows).toBe(4);
+    expect(previewRes.body.validRows).toBe(4);
+    expect(previewRes.body.eligibleCount).toBe(1);
+    expect(previewRes.body.ineligibleCount).toBe(3);
     expect(previewRes.body.errors).toEqual([]);
     expect(previewRes.body.detectedRegions.sort()).toEqual([
-      'Nellore',
       'Vijayawada',
       'Visakhapatnam',
     ]);
+    expect(previewRes.body.sampleRows[0]).toMatchObject({
+      empId: '15146',
+      name: 'Chanti Babu',
+      cluster: 'Visakhapatnam',
+      eligibility: 'Eligible',
+      eligibleChildrenCount: 1,
+      expectedCount: 3,
+      kids: [{ name: 'Anoop Prakash', ageBracket: '8-14 Years' }],
+    });
+    expect(previewRes.body.sampleRows[1]).toMatchObject({
+      empId: '15229',
+      eligibility: 'Not Eligible',
+      eligibleChildrenCount: 0,
+      expectedCount: 0,
+      kids: [
+        { name: 'G Bhanu Teja', ageBracket: 'Above 14 Years' },
+        { name: 'G Praneeth Sai Kumar', ageBracket: 'Above 14 Years' },
+      ],
+    });
     const previewId = previewRes.body.previewId as string;
     expect(previewId).toBeTruthy();
 
@@ -91,10 +123,9 @@ describe('Data Import, Multi-Sheet Excel/CSV Export, SQLite Backup & Reset', () 
       .send({ previewId, mode: 'replace' });
 
     expect(commitRes.status).toBe(200);
-    expect(commitRes.body.importedCount).toBe(1095);
-    expect(commitRes.body.regionsAdded).toBe(3);
+    expect(commitRes.body.importedCount).toBe(4);
+    expect(commitRes.body.regionsAdded).toBe(2);
     expect(commitRes.body.addedRegions.sort()).toEqual([
-      'Nellore',
       'Vijayawada',
       'Visakhapatnam',
     ]);
@@ -107,15 +138,15 @@ describe('Data Import, Multi-Sheet Excel/CSV Export, SQLite Backup & Reset', () 
       .send({ previewId, mode: 'merge' });
     expect(reusePreview.status).toBe(404);
 
-    // Verify GET /api/employees returns all 1,095 rows & 3 regions
+    // Verify GET /api/employees returns all 4 rows & 2 regions
     const listRes = await request(instance.app)
       .get('/api/employees')
       .set('Authorization', `Bearer ${adminLogin.accessToken}`);
     expect(listRes.status).toBe(200);
-    expect(listRes.body.employees).toHaveLength(1095);
-    expect(listRes.body.regions).toHaveLength(3);
+    expect(listRes.body.employees).toHaveLength(4);
+    expect(listRes.body.regions).toHaveLength(2);
 
-    // Add a walk-in with formula-injection payload in name to verify export sanitization
+    // Add a walk-in with formula-injection payload in name to verify export sanitization (auto-adds Nellore region)
     await request(instance.app)
       .post('/api/employees/walk-in')
       .set('Authorization', `Bearer ${adminLogin.accessToken}`)
@@ -189,7 +220,7 @@ describe('Data Import, Multi-Sheet Excel/CSV Export, SQLite Backup & Reset', () 
     const countRow = backupDb.prepare('SELECT COUNT(*) AS cnt FROM employees').get() as {
       cnt: number;
     };
-    expect(countRow.cnt).toBe(1096);
+    expect(countRow.cnt).toBe(5);
     backupDb.close();
 
     // Reset attendance_only preserves employees
@@ -202,7 +233,7 @@ describe('Data Import, Multi-Sheet Excel/CSV Export, SQLite Backup & Reset', () 
     const afterAttReset = await request(instance.app)
       .get('/api/employees')
       .set('Authorization', `Bearer ${adminLogin.accessToken}`);
-    expect(afterAttReset.body.employees).toHaveLength(1096);
+    expect(afterAttReset.body.employees).toHaveLength(5);
     const injEmp = afterAttReset.body.employees.find(
       (e: { empId: string }) => e.empId === 'INJ-1'
     );
@@ -340,37 +371,53 @@ describe('Data Import, Multi-Sheet Excel/CSV Export, SQLite Backup & Reset', () 
     expect(auditFinal.body.logs).toHaveLength(0);
   });
 
-  it('imports .xlsx workbooks with flexible headers and Expected-Count override, and expires stale previews', async () => {
+  it('selects matching sheet from multi-sheet .xlsx, rejects missing headers clearly, and flags incomplete rows', async () => {
     instance = await createTestApp();
     const adminLogin = await loginUser(instance.app);
 
-    const xlsxBuf = await writeXlsxFile(
-      [
-        [
-          'Employee ID',
-          'Employee Name',
-          'Region',
-          'Eligibility',
-          'Eligible Children',
-          'Expected Count',
-          'Kid 1 Name',
-          'Kid 1 Age',
+    // 1. Multi-sheet workbook: Sheet 1 is an irrelevant summary, Sheet 2 has Welcome List - 2026 headers
+    const multiSheetXlsx = await writeXlsxFile([
+      {
+        sheet: 'Summary',
+        data: [
+          ['Metric', 'Total'],
+          ['Employees', 2],
         ],
-        ['X-1', 'Alice', 'Hyderabad', 'Yes', 1, 5, 'Maya', '4-7 Years'],
-        ['X-2', 'Bob', 'Hyderabad', 'Eligible', 2, null, 'Leo', '8-14 Years'],
-      ],
-      { sheet: 'Sheet1' }
-    ).toBuffer();
+      },
+      {
+        sheet: 'Welcome List',
+        data: [
+          [
+            'Emp ID',
+            'Employee Name',
+            'Cluster',
+            'Eligibility (Yes/No)',
+            'Expected Count',
+            'Kid 1 Name',
+            'Kid 1 Age bracket',
+            'Final Eligible kids',
+          ],
+          ['X-1', 'Alice', 'Hyderabad', 'Eligible', 3, 'Maya', '4-7 Years', 1],
+          ['X-2', 'Bob', 'Hyderabad', 'Not Eligible', 0, 'Leo', 'Above 14 Years', 0],
+          ['X-3', 'Missing Fields', 'Hyderabad', '', null, '', '', null],
+        ],
+      },
+    ]).toBuffer();
 
     const previewRes = await request(instance.app)
       .post('/api/data/import/preview')
       .set('Authorization', `Bearer ${adminLogin.accessToken}`)
-      .attach('file', xlsxBuf, 'roster.xlsx');
+      .attach('file', multiSheetXlsx, 'multi-sheet.xlsx');
 
     expect(previewRes.status).toBe(200);
     expect(previewRes.body.validRows).toBe(2);
-    expect(previewRes.body.sampleRows[0].expectedCount).toBe(5);
-    expect(previewRes.body.sampleRows[1].expectedCount).toBe(4);
+    expect(previewRes.body.sampleRows[0].expectedCount).toBe(3);
+    expect(previewRes.body.sampleRows[1].expectedCount).toBe(0);
+    expect(previewRes.body.errors).toHaveLength(1);
+    expect(previewRes.body.errors[0]).toContain('X-3');
+    expect(previewRes.body.errors[0]).toContain('Eligibility (Yes/No) is required');
+    expect(previewRes.body.errors[0]).toContain('Expected Count is required');
+    expect(previewRes.body.errors[0]).toContain('Final Eligible kids is required');
 
     const commitRes = await request(instance.app)
       .post('/api/data/import/commit')
@@ -378,6 +425,41 @@ describe('Data Import, Multi-Sheet Excel/CSV Export, SQLite Backup & Reset', () 
       .send({ previewId: previewRes.body.previewId, mode: 'merge' });
     expect(commitRes.status).toBe(200);
     expect(commitRes.body.importedCount).toBe(2);
+
+    // 2. Workbook with NO sheet matching all required columns returns 400 with missing header details
+    const missingHeaderXlsx = await writeXlsxFile([
+      {
+        sheet: 'PartialSheet',
+        data: [
+          ['Emp ID', 'Employee Name', 'Cluster'],
+          ['X-9', 'Charlie', 'Nellore'],
+        ],
+      },
+    ]).toBuffer();
+
+    const missingHeaderRes = await request(instance.app)
+      .post('/api/data/import/preview')
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+      .attach('file', missingHeaderXlsx, 'bad-headers.xlsx');
+
+    expect(missingHeaderRes.status).toBe(400);
+    expect(missingHeaderRes.body.code).toBe('MISSING_REQUIRED_HEADERS');
+    expect(missingHeaderRes.body.error).toContain('PartialSheet');
+    expect(missingHeaderRes.body.error).toContain('Expected Count');
+    expect(missingHeaderRes.body.error).toContain('Final Eligible kids');
+
+    // 3. CSV missing required headers returns clear 400 error
+    const badCsv = Buffer.from('Emp ID,Employee Name,Cluster\n100,Test,Nellore\n', 'utf8');
+    const badCsvRes = await request(instance.app)
+      .post('/api/data/import/preview')
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+      .attach('file', badCsv, 'missing.csv');
+
+    expect(badCsvRes.status).toBe(400);
+    expect(badCsvRes.body.code).toBe('MISSING_REQUIRED_HEADERS');
+    expect(badCsvRes.body.error).toContain('Eligibility (Yes/No)');
+    expect(badCsvRes.body.error).toContain('Expected Count');
+    expect(badCsvRes.body.error).toContain('Final Eligible kids');
 
     // ImportPreviewCache TTL expiration throws 410 Gone
     const cache = new ImportPreviewCache(1, 5);
