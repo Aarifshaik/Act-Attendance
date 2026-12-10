@@ -14,6 +14,7 @@ import {
 import { useAuth } from '@/contexts/AuthContext';
 import type { SocketConnectionStatus } from '@/lib/socket';
 import { cn } from '@/lib/utils';
+import { ThemeToggle } from '@/components/ThemeToggle';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
@@ -68,10 +69,10 @@ export function AppShell({ socketStatus, children }: AppShellProps) {
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
       <header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/85">
-        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-6">
+        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6">
           <div className="flex items-center gap-3 min-w-0">
             <div className="size-9 rounded-lg bg-primary text-primary-foreground flex items-center justify-center shadow-xs shrink-0">
-              <ClipboardCheck className="size-5" />
+              <ClipboardCheck className="size-5" aria-hidden="true" />
             </div>
             <div className="flex items-center gap-2.5 min-w-0">
               <span className="text-lg font-bold tracking-tight">MarkMe</span>
@@ -81,13 +82,15 @@ export function AppShell({ socketStatus, children }: AppShellProps) {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <Badge variant={statusMeta.variant} className="gap-1.5 px-2.5 py-1">
-              <span className={cn('size-2 rounded-full', statusMeta.dotClass)} />
+              <span className={cn('size-2 rounded-full', statusMeta.dotClass)} aria-hidden="true" />
               <StatusIcon
+                aria-hidden="true"
                 className={cn('size-3.5', socketStatus === 'reconnecting' && 'animate-spin')}
               />
-              <span>{statusMeta.label}</span>
+              <span className="hidden sm:inline">{statusMeta.label}</span>
+              <span className="sr-only sm:hidden">{statusMeta.label}</span>
             </Badge>
 
             {user?.role === 'admin' && (
@@ -98,8 +101,8 @@ export function AppShell({ socketStatus, children }: AppShellProps) {
                   onClick={() => navigate('/admin')}
                   className="h-7 px-2.5 text-xs"
                 >
-                  <LayoutDashboard data-icon="inline-start" />
-                  Admin
+                  <LayoutDashboard data-icon="inline-start" aria-hidden="true" />
+                  <span className="hidden xs:inline sm:inline">Admin</span>
                 </Button>
                 <Button
                   size="sm"
@@ -107,8 +110,8 @@ export function AppShell({ socketStatus, children }: AppShellProps) {
                   onClick={() => navigate('/kiosk')}
                   className="h-7 px-2.5 text-xs"
                 >
-                  <MonitorCheck data-icon="inline-start" />
-                  Kiosk
+                  <MonitorCheck data-icon="inline-start" aria-hidden="true" />
+                  <span className="hidden xs:inline sm:inline">Kiosk</span>
                 </Button>
               </div>
             )}
@@ -116,19 +119,19 @@ export function AppShell({ socketStatus, children }: AppShellProps) {
             <Separator orientation="vertical" className="h-6 hidden md:block" />
 
             {user && (
-              <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-1.5">
+              <div className="hidden sm:flex items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-1.5">
                 <div className="flex flex-col text-right leading-tight">
                   <span className="text-xs font-semibold text-foreground truncate max-w-[140px]">
                     {user.displayName}
                   </span>
                   <div className="flex items-center justify-end gap-1.5 text-[11px] text-muted-foreground">
                     <span className="inline-flex items-center gap-0.5 capitalize">
-                      <ShieldCheck className="size-3 text-primary" />
+                      <ShieldCheck className="size-3 text-primary" aria-hidden="true" />
                       {user.role}
                     </span>
                     {user.assignedCluster && (
                       <span className="inline-flex items-center gap-0.5">
-                        <MapPin className="size-3" />
+                        <MapPin className="size-3" aria-hidden="true" />
                         {user.assignedCluster}
                       </span>
                     )}
@@ -137,6 +140,8 @@ export function AppShell({ socketStatus, children }: AppShellProps) {
               </div>
             )}
 
+            <ThemeToggle />
+
             <Button
               variant="outline"
               size="sm"
@@ -144,14 +149,14 @@ export function AppShell({ socketStatus, children }: AppShellProps) {
               disabled={isLoggingOut}
               aria-label="Log out"
             >
-              <LogOut data-icon="inline-start" />
+              <LogOut data-icon="inline-start" aria-hidden="true" />
               <span className="hidden sm:inline">Logout</span>
             </Button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-[1440px] flex-1 px-6 py-6">{children}</main>
+      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 sm:px-6 py-6">{children}</main>
     </div>
   );
 }

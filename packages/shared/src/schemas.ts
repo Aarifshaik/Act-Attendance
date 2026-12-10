@@ -54,17 +54,18 @@ export const kidInfoSchema = z.object({
 
 export const otherPersonSchema = z.object({
   name: z.string().trim().min(1, 'Name is required').max(120),
-  relation: z.string().trim().max(60).default(''),
+  relation: z.string().trim().min(1, 'Relation is required').max(60),
+  age: z
+    .number({ error: 'Age is required' })
+    .int('Age must be a whole number')
+    .min(0, 'Age cannot be negative')
+    .max(120, 'Age must be 120 or less'),
 });
 
 export const createWalkInSchema = z.object({
   empId: z.string().trim().min(1, 'Employee ID is required').max(40),
   name: z.string().trim().min(1, 'Employee name is required').max(150),
   cluster: z.string().trim().min(1, 'Region is required').max(80),
-  eligibility: z.enum(['Eligible', 'Not Eligible']).default('Not Eligible'),
-  eligibleChildrenCount: z.number().int().min(0).max(3).optional().default(0),
-  expectedCount: z.number().int().min(0).max(10).optional().default(0),
-  kids: z.array(kidInfoSchema).max(3).optional().default([]),
 });
 
 export type CreateWalkInInput = z.infer<typeof createWalkInSchema>;

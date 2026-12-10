@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { motion } from 'motion/react';
-import { ArrowDown, ArrowUp, ArrowUpDown, Sparkles, UserCheck, Clock } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Clock, SearchX, Sparkles, UserCheck } from 'lucide-react';
 import {
   countPresentMembers,
   hasAnyAttendance,
@@ -156,9 +156,15 @@ export function EmployeeTable({
             <TableRow className="hover:bg-transparent">
               <TableCell
                 colSpan={showRegionColumn ? 8 : 7}
-                className="h-28 text-center text-muted-foreground"
+                className="h-32 text-center text-muted-foreground"
               >
-                {emptyMessage}
+                <div className="flex flex-col items-center justify-center gap-1.5">
+                  <SearchX className="size-5 opacity-60" aria-hidden="true" />
+                  <span className="text-sm font-medium text-foreground">{emptyMessage}</span>
+                  <span className="text-xs text-muted-foreground">
+                    Try adjusting your search query, region, or status filter.
+                  </span>
+                </div>
               </TableCell>
             </TableRow>
           ) : (
@@ -216,7 +222,9 @@ export function EmployeeTable({
                     <TableCell className="text-muted-foreground">{emp.cluster}</TableCell>
                   )}
                   <TableCell>
-                    <Badge variant={eligible ? 'success' : 'warning'}>{emp.eligibility}</Badge>
+                    <Badge variant={eligible ? 'success' : 'destructive-subtle'}>
+                      {emp.eligibility}
+                    </Badge>
                   </TableCell>
                   <TableCell className="text-right font-mono tabular-nums text-muted-foreground">
                     {emp.expectedCount}

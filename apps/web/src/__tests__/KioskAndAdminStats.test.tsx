@@ -182,14 +182,20 @@ describe('Kiosk & Admin Stats and Flows', () => {
     expect(screen.getByText('Eligible: 3')).toBeInTheDocument();
     expect(screen.getByText('Not Eligible: 1')).toBeInTheDocument();
 
-    // Clicking Not Eligible unmarked employee shows Eligibility Warning AlertDialog
+    // Clicking Not Eligible unmarked employee shows Eligibility Warning AlertDialog with destructive theming
     await user.click(screen.getByText('Boppana Kishore Kumar'));
     expect(await screen.findByText('Employee Not Eligible')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Continue Check-In' }).className).toContain(
+      'bg-destructive'
+    );
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
 
-    // Clicking Already Marked employee shows Already Marked AlertDialog
+    // Clicking Already Marked employee shows Already Marked AlertDialog with destructive theming
     await user.click(screen.getByText('Bhaskar Aechuri'));
     expect(await screen.findByText('Already Marked Present')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Attendance' }).className).toContain(
+      'bg-destructive'
+    );
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
 
     // Toggling "All Regions" switch reloads all regions & updates socket subscription

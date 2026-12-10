@@ -29,6 +29,7 @@ export interface KidInfo {
 export interface OtherPerson {
   name: string;
   relation: string;
+  age?: number;
 }
 
 export type EligibilityStatus = 'Eligible' | 'Not Eligible';
@@ -105,7 +106,9 @@ export interface DeltaItem {
 }
 
 export interface TokenBadgeDelta {
+  /** Lunch Tokens delta across all attendees */
   tokens: DeltaItem;
+  /** Kids Tokens delta (1 Snacks Token + 1 Wrist Band per eligible child) */
   badges: DeltaItem;
 }
 

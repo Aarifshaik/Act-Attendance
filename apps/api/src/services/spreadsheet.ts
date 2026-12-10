@@ -247,7 +247,8 @@ export async function parseEmployeeSpreadsheet(
 
     const eligibility = parseEligibilityValue(mapped.eligibility ?? '', rowNum, warnings);
     const parsedChildren = parseNonNegativeInt(mapped.eligibleChildrenCount ?? '');
-    const eligibleChildrenCount = Math.min(3, parsedChildren ?? 0);
+    const eligibleChildrenCount =
+      eligibility === 'Eligible' ? Math.min(3, parsedChildren ?? 0) : 0;
 
     const parsedExpected = hasExpectedCountColumn
       ? parseNonNegativeInt(mapped.expectedCount ?? '')
@@ -434,7 +435,15 @@ function employeeToExportRow(emp: EmployeeWithAttendance): Array<string | number
   const marked = hasAnyAttendance(att);
   const othersText = (att?.others ?? [])
     .filter((o) => o.name.trim().length > 0)
-    .map((o) => (o.relation.trim() ? `${o.name.trim()} (${o.relation.trim()})` : o.name.trim()))
+    .map((o) => {
+      const name = o.name.trim();
+      const relation = o.relation.trim();
+      const hasAge = typeof o.age === 'number' && Number.isFinite(o.age);
+      if (relation && hasAge) return `${name} (${relation}, Age ${o.age})`;
+      if (relation) return `${name} (${relation})`;
+      if (hasAge) return `${name} (Age ${o.age})`;
+      return name;
+    })
     .join('; ');
 
   return [

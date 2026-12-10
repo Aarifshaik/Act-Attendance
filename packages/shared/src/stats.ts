@@ -13,6 +13,18 @@ export function isEmployeeEligible(employee: Pick<EmployeeWithAttendance, 'eligi
   return employee.eligibility.trim().toLowerCase() === 'eligible';
 }
 
+export function canHaveEligibleChildren(
+  employee: Pick<EmployeeWithAttendance, 'eligibility' | 'eligibleChildrenCount'> & {
+    isWalkIn?: boolean;
+  }
+): boolean {
+  return (
+    !employee.isWalkIn &&
+    isEmployeeEligible(employee) &&
+    Math.max(0, employee.eligibleChildrenCount || 0) > 0
+  );
+}
+
 export function hasAnyAttendance(record: AttendanceRecord | null | undefined): boolean {
   if (!record) return false;
   return Boolean(
@@ -184,20 +196,15 @@ function isEligibleAgeBracket(ageBracket: string | undefined): boolean {
 }
 
 function getEligibleBadgeCount(
-  employee: Pick<EmployeeWithAttendance, 'eligibility' | 'eligibleChildrenCount' | 'kids'>,
+  employee: Pick<EmployeeWithAttendance, 'eligibility' | 'eligibleChildrenCount' | 'kids'> & {
+    isWalkIn?: boolean;
+  },
   state: AttendanceSelectionState
 ): number {
-  const maxEligible = Math.max(0, employee.eligibleChildrenCount || 0);
-  if (!isEmployeeEligible(employee) || maxEligible === 0) return 0;
+  if (!canHaveEligibleChildren(employee)) return 0;
 
+  const maxEligible = Math.max(0, employee.eligibleChildrenCount || 0);
   const masterKids = employee.kids || [];
-  const namedMasterKids = new Set<string>();
-  for (const kid of masterKids) {
-    const trimmed = kid.name?.trim().toLowerCase();
-    if (trimmed && isEligibleAgeBracket(kid.ageBracket)) {
-      namedMasterKids.add(trimmed);
-    }
-  }
 
   const kids: Array<{ present: boolean; name?: string }> = [
     { present: state.kid1, name: state.kidNames.kid1 },
@@ -208,20 +215,14 @@ function getEligibleBadgeCount(
   let count = 0;
   for (let idx = 0; idx < kids.length; idx++) {
     const kid = kids[idx];
-    const normalized = kid.name?.trim().toLowerCase();
-    if (!kid.present || !normalized) continue;
+    if (!kid.present || !kid.name?.trim()) continue;
 
     const slotMaster = masterKids[idx];
-    const matchesNamedMaster = namedMasterKids.has(normalized);
-    const matchesBlankMasterSlot =
-      Boolean(slotMaster) &&
-      !slotMaster.name?.trim() &&
-      Boolean(slotMaster.ageBracket?.trim()) &&
-      isEligibleAgeBracket(slotMaster.ageBracket);
-
-    if (matchesNamedMaster || matchesBlankMasterSlot) {
-      count++;
+    if (slotMaster && !isEligibleAgeBracket(slotMaster.ageBracket)) {
+      continue;
     }
+
+    count++;
   }
 
   return Math.min(count, maxEligible);
@@ -234,7 +235,9 @@ function toDeltaItem(diff: number): DeltaItem {
 }
 
 export function calculateTokenAndBadgeDelta(
-  employee: Pick<EmployeeWithAttendance, 'eligibility' | 'eligibleChildrenCount' | 'kids'>,
+  employee: Pick<EmployeeWithAttendance, 'eligibility' | 'eligibleChildrenCount' | 'kids'> & {
+    isWalkIn?: boolean;
+  },
   next: AttendanceSelectionState,
   prev: AttendanceSelectionState | AttendanceRecord | null | undefined
 ): TokenBadgeDelta {

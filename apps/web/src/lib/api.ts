@@ -287,6 +287,10 @@ export const employeesApi = {
     const query = cluster ? `?cluster=${encodeURIComponent(cluster)}` : '';
     return apiRequest<EmployeesListResponse>(`/api/employees${query}`);
   },
+  lookup: (empId: string) =>
+    apiRequest<{ employee: EmployeeWithAttendance | null }>(
+      `/api/employees/lookup/${encodeURIComponent(empId.trim())}`
+    ),
   createWalkIn: (input: CreateWalkInInput) =>
     apiRequest<{ employee: EmployeeWithAttendance }>('/api/employees/walk-in', {
       method: 'POST',

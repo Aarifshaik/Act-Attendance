@@ -5,6 +5,8 @@ import { z } from 'zod';
 import { toast } from 'sonner';
 import {
   AlertCircle,
+  Eye,
+  EyeOff,
   Loader2,
   MapPin,
   Pencil,
@@ -46,6 +48,12 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from '@/components/ui/input-group';
 import { Label } from '@/components/ui/label';
 import {
   Select,
@@ -565,6 +573,8 @@ function UserFormDialog({
   onSaved: (user: UserRecord) => void;
 }) {
   const [submitError, setSubmitError] = React.useState<string | null>(null);
+  const [showCreatePassword, setShowCreatePassword] = React.useState(false);
+  const [showEditPassword, setShowEditPassword] = React.useState(false);
   const isEditing = Boolean(editingUser);
   const isEditingSelf = Boolean(editingUser && currentUserId !== null && editingUser.id === currentUserId);
 
@@ -594,6 +604,8 @@ function UserFormDialog({
   React.useEffect(() => {
     if (!open) return;
     setSubmitError(null);
+    setShowCreatePassword(false);
+    setShowEditPassword(false);
     if (editingUser) {
       editForm.reset({
         displayName: editingUser.displayName,
@@ -688,13 +700,26 @@ function UserFormDialog({
 
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="edit-user-password">Reset Password (optional)</Label>
-              <Input
-                id="edit-user-password"
-                type="password"
-                placeholder="Leave blank to keep current password"
-                aria-invalid={Boolean(editForm.formState.errors.password)}
-                {...editForm.register('password')}
-              />
+              <InputGroup>
+                <InputGroupInput
+                  id="edit-user-password"
+                  type={showEditPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  placeholder="Leave blank to keep current password"
+                  aria-invalid={Boolean(editForm.formState.errors.password)}
+                  {...editForm.register('password')}
+                />
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    size="icon-xs"
+                    aria-label={showEditPassword ? 'Hide password' : 'Show password'}
+                    aria-pressed={showEditPassword}
+                    onClick={() => setShowEditPassword((prev) => !prev)}
+                  >
+                    {showEditPassword ? <EyeOff /> : <Eye />}
+                  </InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
               {editForm.formState.errors.password && (
                 <p className="text-xs text-destructive">
                   {editForm.formState.errors.password.message}
@@ -822,13 +847,26 @@ function UserFormDialog({
 
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="create-user-password">Password</Label>
-              <Input
-                id="create-user-password"
-                type="password"
-                placeholder="Minimum 6 characters"
-                aria-invalid={Boolean(createForm.formState.errors.password)}
-                {...createForm.register('password')}
-              />
+              <InputGroup>
+                <InputGroupInput
+                  id="create-user-password"
+                  type={showCreatePassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  placeholder="Minimum 6 characters"
+                  aria-invalid={Boolean(createForm.formState.errors.password)}
+                  {...createForm.register('password')}
+                />
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    size="icon-xs"
+                    aria-label={showCreatePassword ? 'Hide password' : 'Show password'}
+                    aria-pressed={showCreatePassword}
+                    onClick={() => setShowCreatePassword((prev) => !prev)}
+                  >
+                    {showCreatePassword ? <EyeOff /> : <Eye />}
+                  </InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
               {createForm.formState.errors.password && (
                 <p className="text-xs text-destructive">
                   {createForm.formState.errors.password.message}

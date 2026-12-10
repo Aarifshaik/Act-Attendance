@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { Router, type RequestHandler } from 'express';
 import {
   calculateTokenAndBadgeDelta,
+  canHaveEligibleChildren,
   saveAttendanceSchema,
   type AttendanceSelectionState,
   type KidInfo,
@@ -41,6 +42,7 @@ export function createAttendanceRouter(
       .map((o) => ({
         name: o.name.trim(),
         relation: (o.relation ?? '').trim(),
+        ...(o.age !== undefined ? { age: o.age } : {}),
       }));
 
     const nextSelection: AttendanceSelectionState = {
@@ -86,9 +88,34 @@ export function createAttendanceRouter(
         };
       }
 
+      const allowChildren = canHaveEligibleChildren(currentFormatted);
+      const effectiveSelection: AttendanceSelectionState = allowChildren
+        ? nextSelection
+        : {
+            ...nextSelection,
+            kid1: false,
+            kid2: false,
+            kid3: false,
+            kidNames: {},
+          };
+
+      if (
+        !effectiveSelection.employee &&
+        !effectiveSelection.spouse &&
+        !effectiveSelection.kid1 &&
+        !effectiveSelection.kid2 &&
+        !effectiveSelection.kid3 &&
+        effectiveSelection.others.length === 0
+      ) {
+        throw new BadRequestError(
+          'At least one attendee must be marked present (for this employee, add accompanying children under Others)',
+          'NO_ATTENDEES'
+        );
+      }
+
       const tokenBadgeDelta = calculateTokenAndBadgeDelta(
         currentFormatted,
-        nextSelection,
+        effectiveSelection,
         currentFormatted.attendanceRecord
       );
 
@@ -98,13 +125,13 @@ export function createAttendanceRouter(
         .insert(attendance)
         .values({
           empId,
-          employee: nextSelection.employee ? 1 : 0,
-          spouse: nextSelection.spouse ? 1 : 0,
-          kid1: nextSelection.kid1 ? 1 : 0,
-          kid2: nextSelection.kid2 ? 1 : 0,
-          kid3: nextSelection.kid3 ? 1 : 0,
-          kidNamesJson: JSON.stringify(normalizedKidNames),
-          othersJson: JSON.stringify(normalizedOthers),
+          employee: effectiveSelection.employee ? 1 : 0,
+          spouse: effectiveSelection.spouse ? 1 : 0,
+          kid1: effectiveSelection.kid1 ? 1 : 0,
+          kid2: effectiveSelection.kid2 ? 1 : 0,
+          kid3: effectiveSelection.kid3 ? 1 : 0,
+          kidNamesJson: JSON.stringify(effectiveSelection.kidNames),
+          othersJson: JSON.stringify(effectiveSelection.others),
           markedBy: req.user!.username,
           markedByName: req.user!.displayName,
           markedAt: now,
@@ -113,13 +140,13 @@ export function createAttendanceRouter(
         .onConflictDoUpdate({
           target: attendance.empId,
           set: {
-            employee: nextSelection.employee ? 1 : 0,
-            spouse: nextSelection.spouse ? 1 : 0,
-            kid1: nextSelection.kid1 ? 1 : 0,
-            kid2: nextSelection.kid2 ? 1 : 0,
-            kid3: nextSelection.kid3 ? 1 : 0,
-            kidNamesJson: JSON.stringify(normalizedKidNames),
-            othersJson: JSON.stringify(normalizedOthers),
+            employee: effectiveSelection.employee ? 1 : 0,
+            spouse: effectiveSelection.spouse ? 1 : 0,
+            kid1: effectiveSelection.kid1 ? 1 : 0,
+            kid2: effectiveSelection.kid2 ? 1 : 0,
+            kid3: effectiveSelection.kid3 ? 1 : 0,
+            kidNamesJson: JSON.stringify(effectiveSelection.kidNames),
+            othersJson: JSON.stringify(effectiveSelection.others),
             markedBy: req.user!.username,
             markedByName: req.user!.displayName,
             markedAt: now,
@@ -133,20 +160,22 @@ export function createAttendanceRouter(
       const slotKeys: Array<keyof KidNames> = ['kid1', 'kid2', 'kid3'];
       let kidsChanged = false;
 
-      slotKeys.forEach((key, idx) => {
-        const incomingName = normalizedKidNames[key];
-        if (!incomingName) return;
-        while (updatedKids.length <= idx) {
-          updatedKids.push({ name: '', ageBracket: 'Walk-in' });
-        }
-        if ((updatedKids[idx].name ?? '').trim() !== incomingName) {
-          updatedKids[idx] = {
-            name: incomingName,
-            ageBracket: updatedKids[idx].ageBracket?.trim() || 'Walk-in',
-          };
-          kidsChanged = true;
-        }
-      });
+      if (allowChildren) {
+        slotKeys.forEach((key, idx) => {
+          const incomingName = effectiveSelection.kidNames[key];
+          if (!incomingName) return;
+          while (updatedKids.length <= idx) {
+            updatedKids.push({ name: '', ageBracket: 'Walk-in' });
+          }
+          if ((updatedKids[idx].name ?? '').trim() !== incomingName) {
+            updatedKids[idx] = {
+              name: incomingName,
+              ageBracket: updatedKids[idx].ageBracket?.trim() || 'Walk-in',
+            };
+            kidsChanged = true;
+          }
+        });
+      }
 
       let updatedEmpRow = empRow;
       if (kidsChanged) {

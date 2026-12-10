@@ -60,6 +60,11 @@ export function AdminPage() {
     openAttendanceFor(newEmployee);
   };
 
+  const handleWalkInUseExisting = (existingEmployee: EmployeeWithAttendance) => {
+    upsertEmployeeLocally(existingEmployee, false);
+    openAttendanceFor(existingEmployee);
+  };
+
   return (
     <AppShell socketStatus={socketStatus}>
       <motion.div {...pageTransitionProps} className="flex flex-col gap-5">
@@ -140,7 +145,9 @@ export function AdminPage() {
         open={isWalkInOpen}
         onOpenChange={setIsWalkInOpen}
         regions={regions}
+        employees={employees}
         onCreated={handleWalkInCreated}
+        onUseExisting={handleWalkInUseExisting}
       />
     </AppShell>
   );

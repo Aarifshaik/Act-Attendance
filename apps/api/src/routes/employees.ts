@@ -30,6 +30,24 @@ export function createEmployeesRouter(
     });
   });
 
+  router.get('/lookup/:empId', requireAuth, (req, res) => {
+    const empId = getStringParam(req.params.empId).trim();
+    if (!empId) {
+      res.json({ employee: null });
+      return;
+    }
+
+    const match = db
+      .select({ empId: employees.empId })
+      .from(employees)
+      .where(sql`lower(trim(${employees.empId})) = lower(trim(${empId}))`)
+      .limit(1)
+      .all()[0];
+
+    const employee = match ? getEmployeeWithAttendanceById(db, match.empId) : null;
+    res.json({ employee });
+  });
+
   router.post('/walk-in', requireAuth, (req, res) => {
     const input = createWalkInSchema.parse(req.body);
     const now = new Date().toISOString();
@@ -38,12 +56,18 @@ export function createEmployeesRouter(
       const existing = tx
         .select({ empId: employees.empId })
         .from(employees)
-        .where(eq(employees.empId, input.empId))
+        .where(sql`lower(trim(${employees.empId})) = lower(trim(${input.empId}))`)
         .limit(1)
         .all()[0];
 
       if (existing) {
-        throw new ConflictError(`Employee ID "${input.empId}" already exists`, 'EMPLOYEE_EXISTS');
+        const existingEmployee = getEmployeeWithAttendanceById(tx, existing.empId);
+        throw new ConflictError(
+          `Employee ID "${existing.empId}" already exists`,
+          'EMPLOYEE_EXISTS',
+          undefined,
+          existingEmployee ? { employee: existingEmployee } : undefined
+        );
       }
 
       const existingRegion = tx
@@ -73,10 +97,10 @@ export function createEmployeesRouter(
           empId: input.empId,
           name: input.name,
           cluster: clusterName,
-          eligibility: input.eligibility,
-          eligibleChildrenCount: input.eligibleChildrenCount,
-          expectedCount: input.expectedCount,
-          kidsJson: JSON.stringify(input.kids),
+          eligibility: 'Not Eligible',
+          eligibleChildrenCount: 0,
+          expectedCount: 0,
+          kidsJson: JSON.stringify([]),
           isWalkIn: 1,
           createdAt: now,
           updatedAt: now,
@@ -91,7 +115,7 @@ export function createEmployeesRouter(
         details: {
           name: input.name,
           cluster: clusterName,
-          eligibility: input.eligibility,
+          eligibility: 'Not Eligible',
         },
         createdAt: now,
       });

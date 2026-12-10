@@ -36,7 +36,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
@@ -150,6 +150,11 @@ export function KioskPage() {
     openAttendanceFor(newEmployee);
   };
 
+  const handleWalkInUseExisting = (existingEmployee: EmployeeWithAttendance) => {
+    upsertEmployeeLocally(existingEmployee, false);
+    handleRowClick(existingEmployee);
+  };
+
   const scopeLabel = activeScopeCluster ? activeScopeCluster : 'All Regions';
 
   return (
@@ -166,8 +171,8 @@ export function KioskPage() {
 
         {/* Action Bar */}
         <div className="rounded-xl border border-border bg-card p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 flex-1 min-w-[280px]">
-            <div className="relative flex-1 max-w-md">
+          <div className="flex items-center gap-3 flex-wrap flex-1 min-w-[260px]">
+            <div className="relative flex-1 min-w-[200px] max-w-md">
               <Search className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <Input
                 ref={searchInputRef}
@@ -256,29 +261,31 @@ export function KioskPage() {
         />
       </motion.div>
 
-      {/* Eligibility Warning AlertDialog */}
+      {/* Eligibility Warning AlertDialog (Destructive Theming) */}
       <AlertDialog
         open={Boolean(eligibilityWarnEmp)}
         onOpenChange={(open) => {
           if (!open) setEligibilityWarnEmp(null);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="border-destructive/40">
           {eligibilityWarnEmp && (
             <>
               <AlertDialogHeader>
                 <div className="flex items-center gap-2.5">
-                  <div className="size-9 rounded-lg bg-status-warning-subtle text-status-warning-foreground flex items-center justify-center shrink-0">
-                    <AlertTriangle className="size-5" />
+                  <div className="size-9 rounded-lg bg-destructive/15 text-destructive border border-destructive/30 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="size-5" aria-hidden="true" />
                   </div>
-                  <AlertDialogTitle>Employee Not Eligible</AlertDialogTitle>
+                  <AlertDialogTitle className="text-destructive">
+                    Employee Not Eligible
+                  </AlertDialogTitle>
                 </div>
                 <AlertDialogDescription>
                   <span className="font-semibold text-foreground">{eligibilityWarnEmp.name}</span>{' '}
                   (#{eligibilityWarnEmp.empId}) is listed as{' '}
-                  <span className="font-semibold text-status-warning-foreground">Not Eligible</span>
-                  . Attendance marked here will be recorded under ineligible headcount. Continue to
-                  check-in?
+                  <span className="font-semibold text-destructive">Not Eligible</span>. Attendance
+                  marked here will be recorded under ineligible headcount (Lunch Tokens only).
+                  Continue to check-in?
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -286,6 +293,7 @@ export function KioskPage() {
                   Cancel
                 </AlertDialogCancel>
                 <AlertDialogAction
+                  className={buttonVariants({ variant: 'destructive' })}
                   onClick={() => {
                     const target = eligibilityWarnEmp;
                     setEligibilityWarnEmp(null);
@@ -300,22 +308,24 @@ export function KioskPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Already Marked Warning AlertDialog */}
+      {/* Already Marked Warning AlertDialog (Destructive Theming) */}
       <AlertDialog
         open={Boolean(alreadyMarkedWarnEmp)}
         onOpenChange={(open) => {
           if (!open) setAlreadyMarkedWarnEmp(null);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="border-destructive/40">
           {alreadyMarkedWarnEmp && (
             <>
               <AlertDialogHeader>
                 <div className="flex items-center gap-2.5">
-                  <div className="size-9 rounded-lg bg-status-success-subtle text-status-success-foreground flex items-center justify-center shrink-0">
-                    <UserCheck className="size-5" />
+                  <div className="size-9 rounded-lg bg-destructive/15 text-destructive border border-destructive/30 flex items-center justify-center shrink-0">
+                    <UserCheck className="size-5" aria-hidden="true" />
                   </div>
-                  <AlertDialogTitle>Already Marked Present</AlertDialogTitle>
+                  <AlertDialogTitle className="text-destructive">
+                    Already Marked Present
+                  </AlertDialogTitle>
                 </div>
                 <AlertDialogDescription className="flex flex-col gap-2">
                   <span>
@@ -333,7 +343,7 @@ export function KioskPage() {
                     attendee(s).
                   </span>
                   {!isEmployeeEligible(alreadyMarkedWarnEmp) && (
-                    <Badge variant="warning" className="w-fit">
+                    <Badge variant="destructive" className="w-fit">
                       Note: Employee eligibility is Not Eligible
                     </Badge>
                   )}
@@ -344,6 +354,7 @@ export function KioskPage() {
                   Cancel
                 </AlertDialogCancel>
                 <AlertDialogAction
+                  className={buttonVariants({ variant: 'destructive' })}
                   onClick={() => {
                     const target = alreadyMarkedWarnEmp;
                     setAlreadyMarkedWarnEmp(null);
@@ -372,8 +383,10 @@ export function KioskPage() {
         open={isWalkInOpen}
         onOpenChange={setIsWalkInOpen}
         regions={regions}
+        employees={employees}
         defaultCluster={activeScopeCluster ?? assignedCluster}
         onCreated={handleWalkInCreated}
+        onUseExisting={handleWalkInUseExisting}
       />
     </AppShell>
   );

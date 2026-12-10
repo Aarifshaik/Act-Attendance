@@ -1,15 +1,26 @@
 import * as React from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { AlertCircle, Loader2, UserPlus } from 'lucide-react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowRight,
+  Loader2,
+  MapPin,
+  UserCheck,
+  UserPlus,
+} from 'lucide-react';
 import {
   createWalkInSchema,
+  hasAnyAttendance,
+  isEmployeeEligible,
   type EmployeeWithAttendance,
   type RegionRecord,
 } from '@markme/shared';
-import { employeesApi } from '@/lib/api';
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { ApiError, employeesApi } from '@/lib/api';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -37,18 +48,23 @@ interface WalkInModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   regions: RegionRecord[];
+  employees?: EmployeeWithAttendance[];
   defaultCluster?: string | null;
   onCreated: (employee: EmployeeWithAttendance) => void;
+  onUseExisting?: (employee: EmployeeWithAttendance) => void;
 }
 
 export function WalkInModal({
   open,
   onOpenChange,
   regions,
+  employees = [],
   defaultCluster,
   onCreated,
+  onUseExisting,
 }: WalkInModalProps) {
   const [submitError, setSubmitError] = React.useState<string | null>(null);
+  const [remoteMatch, setRemoteMatch] = React.useState<EmployeeWithAttendance | null>(null);
 
   const activeRegions = React.useMemo(
     () => regions.filter((r) => r.isActive),
@@ -70,35 +86,92 @@ export function WalkInModal({
       empId: '',
       name: '',
       cluster: resolvedDefaultCluster,
-      eligibility: 'Not Eligible',
-      eligibleChildrenCount: 0,
-      expectedCount: 0,
-      kids: [],
     },
   });
+
+  const watchedEmpId = useWatch({ control, name: 'empId' }) ?? '';
+  const trimmedEmpId = watchedEmpId.trim();
+
+  const localMatch = React.useMemo(() => {
+    if (!trimmedEmpId) return null;
+    const target = trimmedEmpId.toLowerCase();
+    return employees.find((emp) => emp.empId.trim().toLowerCase() === target) ?? null;
+  }, [employees, trimmedEmpId]);
+
+  const matchedEmployee =
+    localMatch ??
+    (remoteMatch && remoteMatch.empId.trim().toLowerCase() === trimmedEmpId.toLowerCase()
+      ? remoteMatch
+      : null);
 
   React.useEffect(() => {
     if (open) {
       setSubmitError(null);
+      setRemoteMatch(null);
       reset({
         empId: '',
         name: '',
         cluster: resolvedDefaultCluster,
-        eligibility: 'Not Eligible',
-        eligibleChildrenCount: 0,
-        expectedCount: 0,
-        kids: [],
       });
     }
   }, [open, resolvedDefaultCluster, reset]);
 
+  React.useEffect(() => {
+    if (!open || !trimmedEmpId || localMatch || typeof employeesApi.lookup !== 'function') {
+      if (!trimmedEmpId || localMatch) {
+        setRemoteMatch(null);
+      }
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void employeesApi
+        .lookup(trimmedEmpId)
+        .then((res) => {
+          if (!cancelled) {
+            setRemoteMatch(res.employee ?? null);
+          }
+        })
+        .catch(() => {
+          // Ignore transient lookup errors; POST /walk-in enforces 409 check on submit
+        });
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [open, trimmedEmpId, localMatch]);
+
+  const handleUseExisting = () => {
+    if (!matchedEmployee) return;
+    onOpenChange(false);
+    if (onUseExisting) {
+      onUseExisting(matchedEmployee);
+    } else {
+      onCreated(matchedEmployee);
+    }
+  };
+
   const onSubmit = async (values: WalkInFormOutput) => {
+    if (matchedEmployee) {
+      handleUseExisting();
+      return;
+    }
     setSubmitError(null);
     try {
       const res = await employeesApi.createWalkIn(values);
       onOpenChange(false);
       onCreated(res.employee);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409 && err.code === 'EMPLOYEE_EXISTS') {
+        const existing = (err.data as { employee?: EmployeeWithAttendance } | undefined)?.employee;
+        if (existing) {
+          setRemoteMatch(existing);
+          return;
+        }
+      }
       setSubmitError(err instanceof Error ? err.message : 'Failed to create walk-in employee');
     }
   };
@@ -188,48 +261,75 @@ export function WalkInModal({
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="walkin-eligibility">Eligibility</Label>
-              <Controller
-                control={control}
-                name="eligibility"
-                render={({ field }) => (
-                  <Select value={field.value} onValueChange={field.onChange}>
-                    <SelectTrigger id="walkin-eligibility">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        <SelectItem value="Not Eligible">Not Eligible</SelectItem>
-                        <SelectItem value="Eligible">Eligible</SelectItem>
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
+          {matchedEmployee && (
+            <Alert
+              variant={
+                hasAnyAttendance(matchedEmployee.attendanceRecord) ||
+                !isEmployeeEligible(matchedEmployee)
+                  ? 'destructive'
+                  : 'warning'
+              }
+              className="flex-col items-stretch gap-2.5"
+            >
+              <div className="flex items-start gap-2.5">
+                {hasAnyAttendance(matchedEmployee.attendanceRecord) ? (
+                  <UserCheck className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
+                ) : (
+                  <AlertTriangle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
                 )}
-              />
-            </div>
+                <div className="flex flex-col gap-1 min-w-0 flex-1">
+                  <AlertTitle className="mb-0">
+                    {hasAnyAttendance(matchedEmployee.attendanceRecord)
+                      ? 'Employee Already Marked Present'
+                      : 'Employee ID Already Exists in Roster'}
+                  </AlertTitle>
+                  <AlertDescription className="text-xs flex flex-col gap-1.5">
+                    <span>
+                      No new walk-in is needed. Use the existing record for{' '}
+                      <span className="font-semibold text-foreground">{matchedEmployee.name}</span>{' '}
+                      (<span className="font-mono">#{matchedEmployee.empId}</span>).
+                    </span>
+                    <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                      <Badge variant="outline" className="text-[11px]">
+                        <MapPin className="size-3" aria-hidden="true" />
+                        {matchedEmployee.cluster}
+                      </Badge>
+                      <Badge
+                        variant={isEmployeeEligible(matchedEmployee) ? 'success' : 'destructive'}
+                        className="text-[11px]"
+                      >
+                        {matchedEmployee.eligibility}
+                      </Badge>
+                      {matchedEmployee.isWalkIn && (
+                        <Badge variant="secondary" className="text-[11px]">
+                          Walk-In
+                        </Badge>
+                      )}
+                      <Badge
+                        variant={
+                          hasAnyAttendance(matchedEmployee.attendanceRecord)
+                            ? 'destructive'
+                            : 'secondary'
+                        }
+                        className="text-[11px]"
+                      >
+                        {hasAnyAttendance(matchedEmployee.attendanceRecord)
+                          ? `Marked by ${matchedEmployee.attendanceRecord?.markedByName}`
+                          : 'Pending Check-In'}
+                      </Badge>
+                    </div>
+                  </AlertDescription>
+                </div>
+              </div>
+            </Alert>
+          )}
 
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="walkin-expected">Expected Count</Label>
-              <Input
-                id="walkin-expected"
-                type="number"
-                min={0}
-                max={10}
-                aria-invalid={Boolean(errors.expectedCount)}
-                {...register('expectedCount', {
-                  setValueAs: (val) => {
-                    if (val === '' || val === null || val === undefined) return 0;
-                    const parsed = Number(val);
-                    return Number.isNaN(parsed) ? 0 : parsed;
-                  },
-                })}
-              />
-              {errors.expectedCount && (
-                <p className="text-xs text-destructive">{errors.expectedCount.message}</p>
-              )}
-            </div>
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2.5">
+            <span className="text-xs text-muted-foreground">
+              Walk-ins are automatically marked as Not Eligible (Lunch Tokens only; add any
+              accompanying children under Others).
+            </span>
+            <Badge variant="destructive">Not Eligible</Badge>
           </div>
 
           <DialogFooter className="pt-2">
@@ -241,16 +341,32 @@ export function WalkInModal({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting ? (
-                <>
-                  <Loader2 className="animate-spin" data-icon="inline-start" />
-                  Creating...
-                </>
-              ) : (
-                'Create & Check In'
-              )}
-            </Button>
+            {matchedEmployee ? (
+              <Button
+                type="button"
+                variant={
+                  hasAnyAttendance(matchedEmployee.attendanceRecord) ||
+                  !isEmployeeEligible(matchedEmployee)
+                    ? 'destructive'
+                    : 'default'
+                }
+                onClick={handleUseExisting}
+              >
+                Use Existing Employee
+                <ArrowRight data-icon="inline-end" aria-hidden="true" />
+              </Button>
+            ) : (
+              <Button type="submit" disabled={isSubmitting}>
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="animate-spin" data-icon="inline-start" aria-hidden="true" />
+                    Creating...
+                  </>
+                ) : (
+                  'Create & Check In'
+                )}
+              </Button>
+            )}
           </DialogFooter>
         </form>
       </DialogContent>

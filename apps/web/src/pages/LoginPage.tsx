@@ -7,6 +7,7 @@ import { AlertCircle, ClipboardCheck, Eye, EyeOff, Loader2, Lock, User } from 'l
 import { loginSchema, type LoginInput } from '@markme/shared';
 import { useAuth } from '@/contexts/AuthContext';
 import { SPRING_BOUNCY } from '@/lib/motion';
+import { ThemeToggle } from '@/components/ThemeToggle';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -57,7 +58,10 @@ export function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center p-6">
+    <div className="relative min-h-screen bg-background flex items-center justify-center p-6">
+      <div className="absolute top-4 right-4 sm:top-6 sm:right-6">
+        <ThemeToggle />
+      </div>
       <motion.div
         initial={{ opacity: 0, y: 18, scale: 0.96 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}

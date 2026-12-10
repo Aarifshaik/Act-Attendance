@@ -135,7 +135,7 @@ describe('Data Import, Multi-Sheet Excel/CSV Export, SQLite Backup & Reset', () 
         kid2: false,
         kid3: false,
         kidNames: {},
-        others: [{ name: '@SUM(A1:A2)', relation: '+Friend' }],
+        others: [{ name: '@SUM(A1:A2)', relation: '+Friend', age: 29 }],
       });
 
     // Multi-sheet Excel export
@@ -166,7 +166,7 @@ describe('Data Import, Multi-Sheet Excel/CSV Export, SQLite Backup & Reset', () 
       .set('Authorization', `Bearer ${adminLogin.accessToken}`);
     expect(csvRes.status).toBe(200);
     expect(csvRes.text).toContain("'=CMD(\"\"calc\"\")");
-    expect(csvRes.text).toContain("'@SUM(A1:A2) (+Friend)");
+    expect(csvRes.text).toContain("'@SUM(A1:A2) (+Friend, Age 29)");
     // Only the 1 marked employee in Nellore + header row
     expect(csvRes.text.trim().split(/\r?\n/)).toHaveLength(2);
 
