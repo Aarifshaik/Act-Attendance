@@ -2,16 +2,21 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import bcrypt from 'bcryptjs';
 import type Database from 'better-sqlite3';
+import { eq } from 'drizzle-orm';
 import { Router, type RequestHandler } from 'express';
 import multer from 'multer';
 import {
   importCommitSchema,
   resetEventSchema,
+  resolveResetTargets,
   type ImportPreviewResponse,
+  type ResetTargets,
 } from '@markme/shared';
+import type { AppEnv } from '../config/env.js';
 import type { AppDatabase } from '../db/index.js';
-import { appMeta, attendance, employees, regions } from '../db/schema.js';
+import { appMeta, attendance, auditLogs, employees, refreshTokens, regions, users } from '../db/schema.js';
 import type { RealtimeEmitters } from '../realtime/socket.js';
 import { recordAuditLog } from '../services/audit.js';
 import { listEmployeesWithAttendance, listRegions } from '../services/employeesQuery.js';
@@ -30,6 +35,7 @@ export function createDataRouter(
   db: AppDatabase,
   sqlite: Database.Database,
   dbPath: string,
+  config: Pick<AppEnv, 'nodeEnv' | 'adminUsername' | 'adminPassword' | 'adminDisplayName'>,
   requireAuth: RequestHandler,
   requireAdmin: RequestHandler,
   emitters: RealtimeEmitters
@@ -277,37 +283,101 @@ export function createDataRouter(
     }
   });
 
-  router.post('/reset', (req, res) => {
+  router.post('/reset', async (req, res) => {
     const input = resetEventSchema.parse(req.body);
+    const effective: ResetTargets = input.targets
+      ? resolveResetTargets(input.targets)
+      : input.mode === 'attendance_only'
+        ? resolveResetTargets({ attendance: true })
+        : resolveResetTargets({ everything: true });
+
     const now = new Date().toISOString();
+    const reseedPasswordHash = effective.everything
+      ? await bcrypt.hash(config.adminPassword, 12)
+      : null;
 
     db.transaction((tx) => {
-      if (input.mode === 'attendance_only') {
+      if (effective.attendance) {
         tx.delete(attendance).run();
-      } else {
-        tx.delete(attendance).run();
+      }
+      if (effective.employees) {
         tx.delete(employees).run();
       }
+      if (effective.kioskUsersAndRegions) {
+        tx.delete(users).where(eq(users.role, 'kiosk')).run();
+        tx.update(users)
+          .set({ assignedCluster: null, updatedAt: now })
+          .where(eq(users.role, 'admin'))
+          .run();
+        tx.delete(regions).run();
+      }
 
-      tx.insert(appMeta)
-        .values({ key: 'last_roster_reload_at', value: now })
-        .onConflictDoUpdate({
-          target: appMeta.key,
-          set: { value: now },
-        })
-        .run();
+      if (effective.everything) {
+        tx.delete(refreshTokens).run();
+        tx.delete(users).run();
+        tx.delete(auditLogs).run();
+        tx.delete(appMeta).run();
 
-      recordAuditLog(tx, {
-        action: 'RESET',
-        actorUserId: req.user!.id,
-        actorUsername: req.user!.username,
-        details: { mode: input.mode },
-        createdAt: now,
-      });
+        tx.insert(users)
+          .values({
+            username: config.adminUsername,
+            passwordHash: reseedPasswordHash!,
+            displayName: config.adminDisplayName,
+            role: 'admin',
+            assignedCluster: null,
+            isActive: 1,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .run();
+      } else if (effective.auditLogs) {
+        tx.delete(auditLogs).run();
+      }
+
+      if (effective.attendance || effective.employees || effective.everything) {
+        tx.insert(appMeta)
+          .values({ key: 'last_roster_reload_at', value: now })
+          .onConflictDoUpdate({
+            target: appMeta.key,
+            set: { value: now },
+          })
+          .run();
+      }
+
+      if (!effective.everything && !effective.auditLogs) {
+        recordAuditLog(tx, {
+          action: 'RESET',
+          actorUserId: req.user!.id,
+          actorUsername: req.user!.username,
+          details: { targets: effective },
+          createdAt: now,
+        });
+      }
     });
 
-    emitters.rosterReloaded({ reason: 'reset', syncedAt: now });
-    res.json({ ok: true, mode: input.mode, syncedAt: now });
+    if (effective.kioskUsersAndRegions || effective.everything) {
+      emitters.regionsUpdated({ regions: [] });
+    }
+    if (effective.attendance || effective.employees || effective.everything) {
+      emitters.rosterReloaded({ reason: 'reset', syncedAt: now });
+    }
+
+    if (effective.everything) {
+      const isProd = config.nodeEnv === 'production';
+      res.clearCookie('markme_refresh', {
+        httpOnly: true,
+        secure: isProd,
+        sameSite: (isProd ? 'none' : 'lax') as 'none' | 'lax',
+        path: '/api/auth',
+      });
+    }
+
+    res.json({
+      ok: true,
+      targets: effective,
+      requiresRelogin: effective.everything,
+      syncedAt: now,
+    });
   });
 
   return router;

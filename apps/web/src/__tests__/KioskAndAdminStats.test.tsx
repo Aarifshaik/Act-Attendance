@@ -173,6 +173,11 @@ describe('Kiosk & Admin Stats and Flows', () => {
     );
 
     expect(await screen.findByText('Bhaskar Aechuri')).toBeInTheDocument();
+    expect(screen.getByText(/Aarif Shaik/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /github\.com\/aarifshaik/i })).toHaveAttribute(
+      'href',
+      'https://github.com/Aarifshaik'
+    );
     expect(employeesApi.list).toHaveBeenCalledWith('Vijayawada');
 
     // Stats assertions: Expected = 3, Present = 4 (emp+spouse+kid1+1 other), Ineligible = 1

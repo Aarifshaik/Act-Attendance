@@ -14,6 +14,7 @@ import {
 import { useAuth } from '@/contexts/AuthContext';
 import type { SocketConnectionStatus } from '@/lib/socket';
 import { cn } from '@/lib/utils';
+import { AppFooter } from '@/components/AppFooter';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -157,6 +158,7 @@ export function AppShell({ socketStatus, children }: AppShellProps) {
       </header>
 
       <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 sm:px-6 py-6">{children}</main>
+      <AppFooter />
     </div>
   );
 }

@@ -94,10 +94,12 @@ export function UsersRegionsTab({ regions, onRegionsChanged }: UsersRegionsTabPr
   const [deletingUser, setDeletingUser] = React.useState<UserRecord | null>(null);
 
   const [newRegionName, setNewRegionName] = React.useState('');
+  const [regionError, setRegionError] = React.useState<string | null>(null);
   const [isAddingRegion, setIsAddingRegion] = React.useState(false);
   const [editingRegion, setEditingRegion] = React.useState<RegionRecord | null>(null);
   const [editRegionName, setEditRegionName] = React.useState('');
   const [deletingRegion, setDeletingRegion] = React.useState<RegionRecord | null>(null);
+  const regionInputRef = React.useRef<HTMLInputElement | null>(null);
 
   const fetchUsers = React.useCallback(async () => {
     setIsLoadingUsers(true);
@@ -145,9 +147,13 @@ export function UsersRegionsTab({ regions, onRegionsChanged }: UsersRegionsTabPr
 
   const handleAddRegion = async (e: React.FormEvent) => {
     e.preventDefault();
+    setRegionError(null);
     const parsed = regionSchema.safeParse({ name: newRegionName, isActive: true });
     if (!parsed.success) {
-      toast.error(parsed.error.issues[0]?.message || 'Invalid region name');
+      const msg = parsed.error.issues[0]?.message || 'Invalid region name';
+      setRegionError(msg);
+      toast.error(msg);
+      regionInputRef.current?.focus();
       return;
     }
 
@@ -158,8 +164,10 @@ export function UsersRegionsTab({ regions, onRegionsChanged }: UsersRegionsTabPr
       setNewRegionName('');
       await onRegionsChanged();
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to add region';
+      setRegionError(msg);
       toast.error('Failed to add region', {
-        description: err instanceof Error ? err.message : undefined,
+        description: msg,
       });
     } finally {
       setIsAddingRegion(false);
@@ -353,18 +361,30 @@ export function UsersRegionsTab({ regions, onRegionsChanged }: UsersRegionsTabPr
         </CardHeader>
 
         <CardContent className="flex flex-col gap-4">
+          {regionError && (
+            <Alert variant="destructive">
+              <AlertCircle aria-hidden="true" />
+              <AlertDescription>{regionError}</AlertDescription>
+            </Alert>
+          )}
+
           <form onSubmit={handleAddRegion} className="flex items-center gap-2">
             <Input
+              ref={regionInputRef}
               aria-label="New region name"
+              aria-invalid={Boolean(regionError)}
               placeholder="Add region (e.g. Hyderabad)"
               value={newRegionName}
-              onChange={(e) => setNewRegionName(e.target.value)}
+              onChange={(e) => {
+                setRegionError(null);
+                setNewRegionName(e.target.value);
+              }}
             />
-            <Button type="submit" disabled={isAddingRegion || !newRegionName.trim()}>
+            <Button type="submit" disabled={isAddingRegion}>
               {isAddingRegion ? (
-                <Loader2 className="animate-spin" data-icon="inline-start" />
+                <Loader2 className="animate-spin" data-icon="inline-start" aria-hidden="true" />
               ) : (
-                <Plus data-icon="inline-start" />
+                <Plus data-icon="inline-start" aria-hidden="true" />
               )}
               Add
             </Button>

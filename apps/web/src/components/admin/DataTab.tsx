@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import {
   AlertCircle,
@@ -8,16 +9,23 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  History,
   Loader2,
+  Lock,
   RotateCcw,
+  ShieldAlert,
   Trash2,
   Upload,
+  Users,
 } from 'lucide-react';
 import {
   resetEventSchema,
+  resolveResetTargets,
   type ImportPreviewResponse,
   type RegionRecord,
+  type ResetTargets,
 } from '@markme/shared';
+import { useAuth } from '@/contexts/AuthContext';
 import { dataApi } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -53,6 +61,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
+import { Switch } from '@/components/ui/switch';
 import {
   Table,
   TableBody,
@@ -68,6 +77,8 @@ interface DataTabProps {
 }
 
 export function DataTab({ regions, onDataReloaded }: DataTabProps) {
+  const { logout } = useAuth();
+  const navigate = useNavigate();
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = React.useState(false);
   const [isUploading, setIsUploading] = React.useState(false);
@@ -79,11 +90,39 @@ export function DataTab({ regions, onDataReloaded }: DataTabProps) {
   const [csvStatus, setCsvStatus] = React.useState<string>('ALL');
   const [busyDownload, setBusyDownload] = React.useState<string | null>(null);
 
-  const [resetMode, setResetMode] = React.useState<'attendance_only' | 'full_event' | null>(null);
+  const [isResetOpen, setIsResetOpen] = React.useState(false);
+  const [rawTargets, setRawTargets] = React.useState<ResetTargets>({
+    attendance: false,
+    employees: false,
+    kioskUsersAndRegions: false,
+    auditLogs: false,
+    everything: false,
+  });
   const [resetConfirmation, setResetConfirmation] = React.useState('');
   const [resetError, setResetError] = React.useState<string | null>(null);
   const [isResetting, setIsResetting] = React.useState(false);
   const [confirmReplaceOpen, setConfirmReplaceOpen] = React.useState(false);
+
+  const effectiveTargets = React.useMemo(() => resolveResetTargets(rawTargets), [rawTargets]);
+  const hasAnyResetTarget =
+    effectiveTargets.attendance ||
+    effectiveTargets.employees ||
+    effectiveTargets.kioskUsersAndRegions ||
+    effectiveTargets.auditLogs ||
+    effectiveTargets.everything;
+
+  const openResetModal = (preset: Partial<ResetTargets>) => {
+    setRawTargets({
+      attendance: Boolean(preset.attendance),
+      employees: Boolean(preset.employees),
+      kioskUsersAndRegions: Boolean(preset.kioskUsersAndRegions),
+      auditLogs: Boolean(preset.auditLogs),
+      everything: Boolean(preset.everything),
+    });
+    setResetConfirmation('');
+    setResetError(null);
+    setIsResetOpen(true);
+  };
 
   const handleFileSelected = async (file: File) => {
     setImportError(null);
@@ -154,11 +193,10 @@ export function DataTab({ regions, onDataReloaded }: DataTabProps) {
   };
 
   const handleConfirmReset = async () => {
-    if (!resetMode) return;
     setResetError(null);
 
     const parsed = resetEventSchema.safeParse({
-      mode: resetMode,
+      targets: effectiveTargets,
       confirmation: resetConfirmation.trim(),
     });
 
@@ -169,14 +207,25 @@ export function DataTab({ regions, onDataReloaded }: DataTabProps) {
 
     setIsResetting(true);
     try {
-      await dataApi.resetEvent(parsed.data);
-      toast.success(
-        resetMode === 'attendance_only'
-          ? 'Attendance records cleared'
-          : 'Full event data reset completed'
-      );
-      setResetMode(null);
+      const res = await dataApi.resetEvent(parsed.data);
+      setIsResetOpen(false);
       setResetConfirmation('');
+
+      if (res.requiresRelogin) {
+        toast.success('Complete database reset completed', {
+          description: 'Please sign in again using the default admin password.',
+        });
+        await logout();
+        navigate('/login', { replace: true });
+        return;
+      }
+
+      const clearedLabels: string[] = [];
+      if (effectiveTargets.attendance) clearedLabels.push('attendance');
+      if (effectiveTargets.employees) clearedLabels.push('employees');
+      if (effectiveTargets.kioskUsersAndRegions) clearedLabels.push('kiosk users & regions');
+      if (effectiveTargets.auditLogs) clearedLabels.push('audit logs');
+      toast.success(`Cleared: ${clearedLabels.join(', ')}`);
       await onDataReloaded();
     } catch (err) {
       setResetError(err instanceof Error ? err.message : 'Reset failed');
@@ -556,77 +605,244 @@ export function DataTab({ regions, onDataReloaded }: DataTabProps) {
           <Card className="border-destructive/35">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-destructive">
-                <AlertTriangle className="size-5" />
+                <AlertTriangle className="size-5" aria-hidden="true" />
                 Event Reset (Danger Zone)
               </CardTitle>
               <CardDescription>
-                Clear attendance marks for a dry run or wipe the entire event dataset. Requires
-                typing <span className="font-mono font-semibold text-foreground">RESET</span>.
+                Selectively clear attendance, employees, coupled kiosk users &amp; regions, audit
+                logs, or wipe the complete database and reseed the default admin. Requires typing{' '}
+                <span className="font-mono font-semibold text-foreground">RESET</span>.
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-wrap gap-3">
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => {
-                  setResetMode('attendance_only');
-                  setResetConfirmation('');
-                  setResetError(null);
-                }}
+                onClick={() => openResetModal({ attendance: true })}
               >
-                <RotateCcw data-icon="inline-start" />
+                <RotateCcw data-icon="inline-start" aria-hidden="true" />
                 Clear Attendance Only
               </Button>
               <Button
                 type="button"
                 variant="destructive"
-                onClick={() => {
-                  setResetMode('full_event');
-                  setResetConfirmation('');
-                  setResetError(null);
-                }}
+                onClick={() => openResetModal({ everything: true })}
               >
-                <Trash2 data-icon="inline-start" />
-                Full Event Reset
+                <Trash2 data-icon="inline-start" aria-hidden="true" />
+                Selective / Full Reset
               </Button>
             </CardContent>
           </Card>
         </div>
       </div>
 
-      {/* Event Reset Confirmation Dialog */}
+      {/* Granular Event Reset Dialog */}
       <Dialog
-        open={Boolean(resetMode)}
+        open={isResetOpen}
         onOpenChange={(open) => {
-          if (!open) setResetMode(null);
+          if (!isResetting) setIsResetOpen(open);
         }}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive">
-              <AlertTriangle className="size-5" />
-              {resetMode === 'attendance_only'
-                ? 'Clear Attendance Marks Only'
-                : 'Full Event Reset'}
+              <AlertTriangle className="size-5" aria-hidden="true" />
+              Database &amp; Event Reset
             </DialogTitle>
             <DialogDescription>
-              {resetMode === 'attendance_only'
-                ? 'This will remove all attendance check-ins while preserving the employee roster and regions.'
-                : 'This will permanently delete all attendance records and employees from the event.'}{' '}
-              Type <span className="font-mono font-bold text-foreground">RESET</span> below to
-              confirm.
+              Choose which datasets to purge. Dependent categories are automatically coupled so no
+              orphaned records remain.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-3 max-h-[60vh] overflow-y-auto pr-1">
             {resetError && (
               <Alert variant="destructive">
-                <AlertCircle />
+                <AlertCircle aria-hidden="true" />
                 <AlertDescription>{resetError}</AlertDescription>
               </Alert>
             )}
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="reset-confirmation">Confirmation</Label>
+
+            {/* Toggle 1: Attendance */}
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2.5">
+              <div className="flex flex-col gap-0.5 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Label htmlFor="reset-attendance" className="font-medium cursor-pointer">
+                    Attendance Marks
+                  </Label>
+                  {(effectiveTargets.employees ||
+                    effectiveTargets.kioskUsersAndRegions ||
+                    effectiveTargets.everything) && (
+                    <Badge variant="secondary" className="text-[10px] px-1.5 py-0 gap-1">
+                      <Lock className="size-2.5" aria-hidden="true" />
+                      Required by Employees
+                    </Badge>
+                  )}
+                </div>
+                <span className="text-xs text-muted-foreground">
+                  Clears all check-ins while keeping roster employees and regions.
+                </span>
+              </div>
+              <Switch
+                id="reset-attendance"
+                aria-label="Reset attendance marks"
+                checked={effectiveTargets.attendance}
+                disabled={
+                  effectiveTargets.employees ||
+                  effectiveTargets.kioskUsersAndRegions ||
+                  effectiveTargets.everything
+                }
+                onCheckedChange={(checked) =>
+                  setRawTargets((prev) => ({ ...prev, attendance: checked }))
+                }
+              />
+            </div>
+
+            {/* Toggle 2: Employees */}
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2.5">
+              <div className="flex flex-col gap-0.5 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Label htmlFor="reset-employees" className="font-medium cursor-pointer">
+                    Employees &amp; Walk-Ins
+                  </Label>
+                  {(effectiveTargets.kioskUsersAndRegions || effectiveTargets.everything) && (
+                    <Badge variant="secondary" className="text-[10px] px-1.5 py-0 gap-1">
+                      <Lock className="size-2.5" aria-hidden="true" />
+                      Required by Regions
+                    </Badge>
+                  )}
+                </div>
+                <span className="text-xs text-muted-foreground">
+                  Deletes all imported &amp; walk-in employees (automatically clears Attendance).
+                </span>
+              </div>
+              <Switch
+                id="reset-employees"
+                aria-label="Reset employees and walk-ins"
+                checked={effectiveTargets.employees}
+                disabled={effectiveTargets.kioskUsersAndRegions || effectiveTargets.everything}
+                onCheckedChange={(checked) =>
+                  setRawTargets((prev) => ({ ...prev, employees: checked }))
+                }
+              />
+            </div>
+
+            {/* Toggle 3: Coupled Kiosk Users & Regions */}
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2.5">
+              <div className="flex flex-col gap-0.5 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Label htmlFor="reset-kiosk-regions" className="font-medium cursor-pointer">
+                    Kiosk Users &amp; Event Regions
+                  </Label>
+                  <Badge variant="outline" className="text-[10px] px-1.5 py-0 gap-1">
+                    <Users className="size-2.5" aria-hidden="true" />
+                    Coupled
+                  </Badge>
+                  {effectiveTargets.everything && (
+                    <Badge variant="secondary" className="text-[10px] px-1.5 py-0 gap-1">
+                      <Lock className="size-2.5" aria-hidden="true" />
+                      Included in Everything
+                    </Badge>
+                  )}
+                </div>
+                <span className="text-xs text-muted-foreground">
+                  Deletes kiosk operators and regions together so no operator is stranded on a
+                  deleted region (requires Employees &amp; Attendance).
+                </span>
+              </div>
+              <Switch
+                id="reset-kiosk-regions"
+                aria-label="Reset kiosk users and event regions"
+                checked={effectiveTargets.kioskUsersAndRegions}
+                disabled={effectiveTargets.everything}
+                onCheckedChange={(checked) =>
+                  setRawTargets((prev) => ({ ...prev, kioskUsersAndRegions: checked }))
+                }
+              />
+            </div>
+
+            {/* Toggle 4: Audit Logs */}
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2.5">
+              <div className="flex flex-col gap-0.5 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Label htmlFor="reset-audit" className="font-medium cursor-pointer">
+                    Audit Logs
+                  </Label>
+                  {effectiveTargets.everything && (
+                    <Badge variant="secondary" className="text-[10px] px-1.5 py-0 gap-1">
+                      <Lock className="size-2.5" aria-hidden="true" />
+                      Included in Everything
+                    </Badge>
+                  )}
+                </div>
+                <span className="text-xs text-muted-foreground inline-flex items-center gap-1">
+                  <History className="size-3 shrink-0" aria-hidden="true" />
+                  Purges historical check-in, user, and import activity logs.
+                </span>
+              </div>
+              <Switch
+                id="reset-audit"
+                aria-label="Reset audit logs"
+                checked={effectiveTargets.auditLogs}
+                disabled={effectiveTargets.everything}
+                onCheckedChange={(checked) =>
+                  setRawTargets((prev) => ({ ...prev, auditLogs: checked }))
+                }
+              />
+            </div>
+
+            {/* Toggle 5: Everything (Complete DB Wipe & Reseed Admin) */}
+            <div
+              className={cn(
+                'flex items-center justify-between gap-3 rounded-lg border px-3.5 py-3 transition-colors',
+                effectiveTargets.everything
+                  ? 'border-destructive bg-destructive/10'
+                  : 'border-destructive/40 bg-destructive/5'
+              )}
+            >
+              <div className="flex flex-col gap-0.5 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Label
+                    htmlFor="reset-everything"
+                    className="font-semibold text-destructive cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <ShieldAlert className="size-4" aria-hidden="true" />
+                    Everything (Complete DB Reset &amp; Reseed Admin)
+                  </Label>
+                </div>
+                <span className="text-xs text-muted-foreground">
+                  Wipes attendance, employees, kiosk &amp; admin users, regions, sessions, and
+                  audit logs, then reseeds the default admin account.
+                </span>
+              </div>
+              <Switch
+                id="reset-everything"
+                aria-label="Reset everything and reseed admin"
+                checked={effectiveTargets.everything}
+                onCheckedChange={(checked) =>
+                  setRawTargets((prev) => ({ ...prev, everything: checked }))
+                }
+              />
+            </div>
+
+            {effectiveTargets.everything && (
+              <Alert variant="destructive">
+                <ShieldAlert aria-hidden="true" />
+                <div>
+                  <AlertTitle>You will be logged out immediately</AlertTitle>
+                  <AlertDescription className="text-xs">
+                    All custom administrator and kiosk accounts, sessions, regions, employees,
+                    attendance, and audit logs will be deleted. You must sign in again using the
+                    default administrator password.
+                  </AlertDescription>
+                </div>
+              </Alert>
+            )}
+
+            <div className="flex flex-col gap-1.5 pt-1">
+              <Label htmlFor="reset-confirmation">
+                Type <span className="font-mono font-bold text-foreground">RESET</span> to confirm
+              </Label>
               <Input
                 id="reset-confirmation"
                 placeholder="Type RESET"
@@ -641,7 +857,7 @@ export function DataTab({ regions, onDataReloaded }: DataTabProps) {
             <Button
               type="button"
               variant="outline"
-              onClick={() => setResetMode(null)}
+              onClick={() => setIsResetOpen(false)}
               disabled={isResetting}
             >
               Cancel
@@ -649,16 +865,20 @@ export function DataTab({ regions, onDataReloaded }: DataTabProps) {
             <Button
               type="button"
               variant="destructive"
-              disabled={isResetting || resetConfirmation.trim() !== 'RESET'}
+              disabled={
+                isResetting || !hasAnyResetTarget || resetConfirmation.trim() !== 'RESET'
+              }
               onClick={() => void handleConfirmReset()}
             >
               {isResetting ? (
                 <>
-                  <Loader2 className="animate-spin" data-icon="inline-start" />
+                  <Loader2 className="animate-spin" data-icon="inline-start" aria-hidden="true" />
                   Resetting...
                 </>
+              ) : effectiveTargets.everything ? (
+                'Wipe Everything & Logout'
               ) : (
-                'Confirm Reset'
+                'Confirm Selected Reset'
               )}
             </Button>
           </DialogFooter>

@@ -10,6 +10,7 @@ import type {
   RegionInput,
   RegionRecord,
   ResetEventInput,
+  ResetTargets,
   SaveAttendanceInput,
   TokenBadgeDelta,
   UpdateEmployeeInput,
@@ -350,6 +351,13 @@ export interface ImportCommitResponse {
   mode: 'merge' | 'replace';
 }
 
+export interface ResetEventResponse {
+  ok: true;
+  targets: ResetTargets;
+  requiresRelogin: boolean;
+  syncedAt: string;
+}
+
 export const dataApi = {
   previewImport: (file: File) => {
     const formData = new FormData();
@@ -379,7 +387,7 @@ export const dataApi = {
   },
   downloadBackup: () => downloadBlob('/api/data/backup', 'markme-backup.db'),
   resetEvent: (input: ResetEventInput) =>
-    apiRequest<{ ok: true }>('/api/data/reset', {
+    apiRequest<ResetEventResponse>('/api/data/reset', {
       method: 'POST',
       body: input,
     }),

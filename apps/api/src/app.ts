@@ -73,7 +73,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppInst
   app.use('/api/employees', createEmployeesRouter(db, requireAuth, requireAdmin, emitters));
   app.use('/api/attendance', createAttendanceRouter(db, requireAuth, emitters));
   app.use('/api/sync', createSyncRouter(db, requireAuth));
-  app.use('/api/data', createDataRouter(db, sqlite, dbPath, requireAuth, requireAdmin, emitters));
+  app.use('/api/data', createDataRouter(db, sqlite, dbPath, config, requireAuth, requireAdmin, emitters));
   app.use('/api/audit', createAuditRouter(db, requireAuth, requireAdmin));
 
   app.use('/api', (_req, _res, next) => {

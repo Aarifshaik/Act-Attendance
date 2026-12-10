@@ -6,7 +6,7 @@ import { ThemeProvider } from '@/contexts/ThemeContext';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { WalkInModal } from '@/components/WalkInModal';
 import { UsersRegionsTab } from '@/components/admin/UsersRegionsTab';
-import { employeesApi } from '@/lib/api';
+import { employeesApi, regionsApi } from '@/lib/api';
 
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({
@@ -31,6 +31,11 @@ vi.mock('@/lib/api', async (importOriginal) => {
     employeesApi: {
       lookup: vi.fn().mockResolvedValue({ employee: null }),
       createWalkIn: vi.fn(),
+    },
+    regionsApi: {
+      create: vi.fn(),
+      update: vi.fn(),
+      remove: vi.fn(),
     },
     usersApi: {
       list: vi.fn().mockResolvedValue({
@@ -219,6 +224,33 @@ describe('WalkInModal, UsersRegionsTab, and ThemeToggle', () => {
 
     await user.click(screen.getByRole('button', { name: 'Show password' }));
     expect(editPwInput).toHaveAttribute('type', 'text');
+  });
+
+  it('UsersRegionsTab Add Region button stays clickable, validates empty input, and creates new region', async () => {
+    const user = userEvent.setup();
+    const onRegionsChanged = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(regionsApi.create).mockResolvedValueOnce({
+      region: { id: 2, name: 'Hyderabad', isActive: true, createdAt: '2026-12-11T00:00:00.000Z' },
+    });
+
+    render(<UsersRegionsTab regions={regions} onRegionsChanged={onRegionsChanged} />);
+    expect(await screen.findByText('Event Admin')).toBeInTheDocument();
+
+    const addButton = screen.getByRole('button', { name: /^add$/i });
+    expect(addButton).toBeEnabled();
+
+    // Clicking Add while empty shows inline error rather than staying silently disabled
+    await user.click(addButton);
+    expect(await screen.findByText('Region name is required')).toBeInTheDocument();
+    expect(regionsApi.create).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText('New region name'), 'Hyderabad');
+    await user.click(addButton);
+
+    await waitFor(() => {
+      expect(regionsApi.create).toHaveBeenCalledWith({ name: 'Hyderabad', isActive: true });
+    });
+    expect(onRegionsChanged).toHaveBeenCalled();
   });
 
   it('ThemeToggle switches between light and dark modes and persists selection', async () => {

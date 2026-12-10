@@ -59,6 +59,15 @@ describe('LoginPage', () => {
     renderLogin();
 
     expect(screen.queryByText(/default password|demo|1234/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Aarif Shaik/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /github\.com\/aarifshaik/i })).toHaveAttribute(
+      'href',
+      'https://github.com/Aarifshaik'
+    );
+    expect(screen.getByRole('link', { name: /skaarif\.10@gmail\.com/i })).toHaveAttribute(
+      'href',
+      'mailto:skaarif.10@gmail.com'
+    );
 
     await user.click(screen.getByRole('button', { name: /sign in/i }));
 

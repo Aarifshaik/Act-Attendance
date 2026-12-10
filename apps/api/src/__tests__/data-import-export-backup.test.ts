@@ -208,17 +208,136 @@ describe('Data Import, Multi-Sheet Excel/CSV Export, SQLite Backup & Reset', () 
     );
     expect(injEmp.attendanceRecord).toBeNull();
 
-    // Reset full_event clears all employees & attendance
+    // Reset full_event wipes everything (employees, attendance, regions, users, audit logs) and reseeds default admin
     const resetFullRes = await request(instance.app)
       .post('/api/data/reset')
       .set('Authorization', `Bearer ${adminLogin.accessToken}`)
       .send({ mode: 'full_event', confirmation: 'RESET' });
     expect(resetFullRes.status).toBe(200);
+    expect(resetFullRes.body.requiresRelogin).toBe(true);
 
-    const afterFullReset = await request(instance.app)
+    // Old admin token is invalidated after full reset
+    const oldTokenCheck = await request(instance.app)
       .get('/api/employees')
       .set('Authorization', `Bearer ${adminLogin.accessToken}`);
+    expect(oldTokenCheck.status).toBe(401);
+
+    // Default admin is reseeded and can sign in; employees, regions, and audit logs are empty
+    const reseededAdmin = await loginUser(instance.app);
+    const afterFullReset = await request(instance.app)
+      .get('/api/employees')
+      .set('Authorization', `Bearer ${reseededAdmin.accessToken}`);
     expect(afterFullReset.body.employees).toHaveLength(0);
+    expect(afterFullReset.body.regions).toHaveLength(0);
+
+    const auditAfterFullReset = await request(instance.app)
+      .get('/api/audit')
+      .set('Authorization', `Bearer ${reseededAdmin.accessToken}`);
+    expect(auditAfterFullReset.body.logs).toHaveLength(0);
+  });
+
+  it('supports selective coupled reset targets (employees, kioskUsersAndRegions, auditLogs, everything)', async () => {
+    instance = await createTestApp();
+    const adminLogin = await loginUser(instance.app);
+
+    // Create region, kiosk user, extra admin, walk-in employee, and attendance
+    await request(instance.app)
+      .post('/api/regions')
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+      .send({ name: 'Hyderabad' });
+
+    await request(instance.app)
+      .post('/api/users')
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+      .send({
+        username: 'kiosk_hyd',
+        password: 'password123',
+        displayName: 'Hyd Kiosk',
+        role: 'kiosk',
+        assignedCluster: 'Hyderabad',
+      });
+
+    await request(instance.app)
+      .post('/api/users')
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+      .send({
+        username: 'admin_extra',
+        password: 'password123',
+        displayName: 'Extra Admin',
+        role: 'admin',
+      });
+
+    await request(instance.app)
+      .post('/api/employees/walk-in')
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+      .send({ empId: 'W-77', name: 'WalkIn 77', cluster: 'Hyderabad' });
+
+    await request(instance.app)
+      .put('/api/attendance/W-77')
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+      .send({
+        employee: true,
+        spouse: false,
+        kid1: false,
+        kid2: false,
+        kid3: false,
+        kidNames: {},
+        others: [],
+      });
+
+    // 1. Reset kioskUsersAndRegions -> cascades to employees + attendance, deletes kiosk user & regions, keeps admins
+    const resetKioskRegions = await request(instance.app)
+      .post('/api/data/reset')
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+      .send({
+        targets: { kioskUsersAndRegions: true },
+        confirmation: 'RESET',
+      });
+    expect(resetKioskRegions.status).toBe(200);
+    expect(resetKioskRegions.body.requiresRelogin).toBe(false);
+    expect(resetKioskRegions.body.targets).toEqual({
+      attendance: true,
+      employees: true,
+      kioskUsersAndRegions: true,
+      auditLogs: false,
+      everything: false,
+    });
+
+    const empAfter = await request(instance.app)
+      .get('/api/employees')
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`);
+    expect(empAfter.body.employees).toHaveLength(0);
+    expect(empAfter.body.regions).toHaveLength(0);
+
+    const usersAfter = await request(instance.app)
+      .get('/api/users')
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`);
+    expect(usersAfter.body.users.map((u: { username: string }) => u.username)).toEqual([
+      'admin',
+      'admin_extra',
+    ]);
+
+    // 2. Complete reset (everything: true) -> wipes extra admin & audit logs, reseeds default admin
+    const resetEverything = await request(instance.app)
+      .post('/api/data/reset')
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+      .send({
+        targets: { everything: true },
+        confirmation: 'RESET',
+      });
+    expect(resetEverything.status).toBe(200);
+    expect(resetEverything.body.requiresRelogin).toBe(true);
+
+    const reseeded = await loginUser(instance.app);
+    const usersFinal = await request(instance.app)
+      .get('/api/users')
+      .set('Authorization', `Bearer ${reseeded.accessToken}`);
+    expect(usersFinal.body.users.map((u: { username: string }) => u.username)).toEqual(['admin']);
+
+    const auditFinal = await request(instance.app)
+      .get('/api/audit')
+      .set('Authorization', `Bearer ${reseeded.accessToken}`);
+    expect(auditFinal.body.logs).toHaveLength(0);
   });
 
   it('imports .xlsx workbooks with flexible headers and Expected-Count override, and expires stale previews', async () => {

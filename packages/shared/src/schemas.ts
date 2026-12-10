@@ -142,11 +142,65 @@ export const importCommitSchema = z.object({
 
 export type ImportCommitInput = z.infer<typeof importCommitSchema>;
 
-export const resetEventSchema = z.object({
-  mode: z.enum(['attendance_only', 'full_event']),
-  confirmation: z.literal('RESET', {
-    message: 'Type RESET to confirm this action',
-  }),
+export const resetTargetsSchema = z.object({
+  attendance: z.boolean().default(false),
+  employees: z.boolean().default(false),
+  kioskUsersAndRegions: z.boolean().default(false),
+  auditLogs: z.boolean().default(false),
+  everything: z.boolean().default(false),
 });
+
+export type ResetTargets = z.infer<typeof resetTargetsSchema>;
+
+export function resolveResetTargets(raw: Partial<ResetTargets>): ResetTargets {
+  const everything = Boolean(raw.everything);
+  const kioskUsersAndRegions = everything || Boolean(raw.kioskUsersAndRegions);
+  const employees = kioskUsersAndRegions || Boolean(raw.employees);
+  const attendance = employees || Boolean(raw.attendance);
+  const auditLogs = everything || Boolean(raw.auditLogs);
+
+  return {
+    attendance,
+    employees,
+    kioskUsersAndRegions,
+    auditLogs,
+    everything,
+  };
+}
+
+export const resetEventSchema = z
+  .object({
+    mode: z.enum(['attendance_only', 'full_event']).optional(),
+    targets: resetTargetsSchema.optional(),
+    confirmation: z.literal('RESET', {
+      message: 'Type RESET to confirm this action',
+    }),
+  })
+  .superRefine((data, ctx) => {
+    if (!data.mode && !data.targets) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Select at least one reset target',
+        path: ['targets'],
+      });
+      return;
+    }
+    if (data.targets) {
+      const resolved = resolveResetTargets(data.targets);
+      if (
+        !resolved.attendance &&
+        !resolved.employees &&
+        !resolved.kioskUsersAndRegions &&
+        !resolved.auditLogs &&
+        !resolved.everything
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Select at least one item to reset',
+          path: ['targets'],
+        });
+      }
+    }
+  });
 
 export type ResetEventInput = z.infer<typeof resetEventSchema>;
