@@ -331,6 +331,42 @@ function formatDeltaAction(item: DeltaItem, singular: string, plural: string): s
   return 'No Change (0)';
 }
 
+function formatDeltaHeroNumber(item: DeltaItem): string {
+  if (item.type === 'issue') return `+${item.count}`;
+  if (item.type === 'collect') return `-${item.count}`;
+  return '0';
+}
+
+function deltaAccentSurface(item: DeltaItem): {
+  card: string;
+  box: string;
+  number: string;
+  actionLabel: string;
+} {
+  if (item.type === 'issue') {
+    return {
+      card: 'border-status-success/35 bg-card',
+      box: 'border-status-success/30 bg-status-success-subtle/75 text-status-success-foreground',
+      number: 'text-status-success-foreground',
+      actionLabel: 'Issue',
+    };
+  }
+  if (item.type === 'collect') {
+    return {
+      card: 'border-destructive/35 bg-card',
+      box: 'border-destructive/30 bg-destructive/10 text-destructive dark:text-red-400',
+      number: 'text-destructive dark:text-red-400',
+      actionLabel: 'Collect',
+    };
+  }
+  return {
+    card: 'border-border bg-card',
+    box: 'border-border bg-muted/50 text-muted-foreground',
+    number: 'text-muted-foreground',
+    actionLabel: 'No Delta',
+  };
+}
+
 function deltaBadgeVariant(item: DeltaItem): 'success' | 'destructive' | 'secondary' {
   if (item.type === 'issue') return 'success';
   if (item.type === 'collect') return 'destructive';
@@ -885,16 +921,18 @@ export function AttendanceModal({
                         }}
                       >
                         <TooltipTrigger asChild>
-                          <Switch
-                            id="switch-employee"
-                            aria-label="Employee present"
-                            aria-invalid={Boolean(visibleValidation.noAttendees)}
-                            checked={draft.employee}
-                            onCheckedChange={(checked) => {
-                              setActiveTooltipKey(null);
-                              setDraft((prev) => (prev ? { ...prev, employee: checked } : prev));
-                            }}
-                          />
+                          <span className="inline-flex shrink-0">
+                            <Switch
+                              id="switch-employee"
+                              aria-label="Employee present"
+                              aria-invalid={Boolean(visibleValidation.noAttendees)}
+                              checked={draft.employee}
+                              onCheckedChange={(checked) => {
+                                setActiveTooltipKey(null);
+                                setDraft((prev) => (prev ? { ...prev, employee: checked } : prev));
+                              }}
+                            />
+                          </span>
                         </TooltipTrigger>
                         {visibleValidation.noAttendees && (
                           <TooltipContent variant="destructive" side="left">
@@ -1028,21 +1066,23 @@ export function AttendanceModal({
                                   }}
                                 >
                                   <TooltipTrigger asChild>
-                                    <Switch
-                                      id={`switch-${key}`}
-                                      aria-label={`${label} present`}
-                                      aria-invalid={Boolean(switchErr)}
-                                      aria-describedby={switchErr ? `error-${key}` : undefined}
-                                      checked={draft[key]}
-                                      disabled={!hasName}
-                                      className={cn(
-                                        switchErr && 'ring-2 ring-destructive ring-offset-2 ring-offset-card'
-                                      )}
-                                      onCheckedChange={(checked) => {
-                                        setActiveTooltipKey(null);
-                                        setDraft((prev) => (prev ? { ...prev, [key]: checked } : prev));
-                                      }}
-                                    />
+                                    <span className="inline-flex shrink-0">
+                                      <Switch
+                                        id={`switch-${key}`}
+                                        aria-label={`${label} present`}
+                                        aria-invalid={Boolean(switchErr)}
+                                        aria-describedby={switchErr ? `error-${key}` : undefined}
+                                        checked={draft[key]}
+                                        disabled={!hasName}
+                                        className={cn(
+                                          switchErr && 'ring-2 ring-destructive ring-offset-2 ring-offset-card'
+                                        )}
+                                        onCheckedChange={(checked) => {
+                                          setActiveTooltipKey(null);
+                                          setDraft((prev) => (prev ? { ...prev, [key]: checked } : prev));
+                                        }}
+                                      />
+                                    </span>
                                   </TooltipTrigger>
                                   {switchErr && (
                                     <TooltipContent variant="destructive" side="left">
@@ -1306,91 +1346,169 @@ export function AttendanceModal({
           if (!nextOpen) setIssuancePopup(null);
         }}
       >
-        <AlertDialogContent className="max-w-md">
-          {issuancePopup && (
-            <>
-              <AlertDialogHeader className="items-center text-center">
-                <motion.div
-                  initial={{ scale: 0.5, rotate: -10 }}
-                  animate={{ scale: 1, rotate: 0 }}
-                  transition={SPRING_BOUNCY}
-                  className="size-14 rounded-2xl bg-status-success-subtle text-status-success-foreground border border-status-success/30 flex items-center justify-center mb-1"
-                >
-                  <CheckCircle2 className="size-7" />
-                </motion.div>
-                <AlertDialogTitle>Token Issuance</AlertDialogTitle>
-                <AlertDialogDescription>
-                  Attendance saved for{' '}
-                  <span className="font-semibold text-foreground">
-                    {issuancePopup.employee.name}
-                  </span>{' '}
-                  (#{issuancePopup.employee.empId}).
-                </AlertDialogDescription>
-              </AlertDialogHeader>
+        <AlertDialogContent className="sm:max-w-[620px] p-0 overflow-hidden gap-0 border-border/80">
+          {issuancePopup && (() => {
+            const lunchStyle = deltaAccentSurface(issuancePopup.delta.tokens);
+            const kidsStyle = deltaAccentSurface(issuancePopup.delta.badges);
+            const kidsItems = [
+              {
+                key: 'snacks',
+                label: 'Snacks',
+                actionText: formatDeltaAction(
+                  issuancePopup.delta.badges,
+                  'Snacks Token',
+                  'Snacks Tokens'
+                ),
+              },
+              {
+                key: 'bands',
+                label: 'Bands',
+                actionText: formatDeltaAction(
+                  issuancePopup.delta.badges,
+                  'Wrist Band',
+                  'Wrist Bands'
+                ),
+              },
+            ];
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 my-1">
-                <div className="rounded-xl border border-border bg-muted/40 p-4 flex flex-col items-center justify-center text-center gap-2">
-                  <div className="size-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
-                    <Ticket className="size-5" />
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-xs font-semibold text-foreground">Lunch Tokens</span>
-                    <span className="text-[11px] text-muted-foreground">All attendees</span>
-                  </div>
-                  <Badge
-                    variant={deltaBadgeVariant(issuancePopup.delta.tokens)}
-                    className="text-sm px-3 py-1 font-semibold"
+            return (
+              <>
+                <AlertDialogHeader className="items-center text-center bg-gradient-to-b from-status-success-subtle/55 via-status-success-subtle/20 to-transparent px-6 pt-6 pb-4 border-b border-border/60">
+                  <motion.div
+                    initial={{ scale: 0.5, rotate: -10 }}
+                    animate={{ scale: 1, rotate: 0 }}
+                    transition={SPRING_BOUNCY}
+                    className="size-14 rounded-2xl bg-status-success-subtle text-status-success-foreground border border-status-success/35 shadow-sm flex items-center justify-center mb-1.5"
                   >
-                    {formatDeltaAction(issuancePopup.delta.tokens, 'Lunch Token', 'Lunch Tokens')}
-                  </Badge>
+                    <CheckCircle2 className="size-7" aria-hidden="true" />
+                  </motion.div>
+                  <AlertDialogTitle className="text-xl font-bold tracking-tight">
+                    Token Issuance
+                  </AlertDialogTitle>
+                  <AlertDialogDescription className="flex flex-wrap items-center justify-center gap-1.5 text-sm">
+                    <span>Attendance saved for</span>
+                    <span className="font-semibold text-foreground">
+                      {issuancePopup.employee.name}
+                    </span>
+                    <span className="inline-flex items-center rounded-md border border-border bg-background/80 px-1.5 py-0.5 font-mono text-xs font-semibold text-foreground">
+                      #{issuancePopup.employee.empId}
+                    </span>
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+
+                <div className="px-6 py-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {/* Lunch Tokens Card */}
+                  <div
+                    className={cn(
+                      'min-w-0 rounded-2xl border p-4 flex flex-col justify-between gap-3.5 shadow-xs',
+                      lunchStyle.card
+                    )}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="size-10 rounded-xl bg-primary/12 text-primary border border-primary/20 flex items-center justify-center shrink-0">
+                        <Ticket className="size-5" aria-hidden="true" />
+                      </div>
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-sm font-semibold text-foreground leading-tight">
+                          Lunch Tokens
+                        </span>
+                        <span className="text-xs text-muted-foreground">All attendees</span>
+                      </div>
+                    </div>
+
+                    <div
+                      className={cn(
+                        'rounded-xl border px-4 py-3.5 flex flex-col items-center justify-center gap-1 text-center',
+                        lunchStyle.box
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'text-4xl font-extrabold tracking-tight tabular-nums leading-none',
+                          lunchStyle.number
+                        )}
+                      >
+                        {formatDeltaHeroNumber(issuancePopup.delta.tokens)}
+                      </span>
+                      <span className="text-[11px] font-semibold uppercase tracking-wider opacity-80">
+                        {lunchStyle.actionLabel}
+                      </span>
+                    </div>
+
+                    <Badge
+                      variant={deltaBadgeVariant(issuancePopup.delta.tokens)}
+                      className="w-full justify-center whitespace-normal text-center leading-snug text-xs px-3 py-1 font-semibold"
+                    >
+                      {formatDeltaAction(issuancePopup.delta.tokens, 'Lunch Token', 'Lunch Tokens')}
+                    </Badge>
+                  </div>
+
+                  {/* Kids Tokens Card */}
+                  <div
+                    className={cn(
+                      'min-w-0 rounded-2xl border p-4 flex flex-col justify-between gap-3.5 shadow-xs',
+                      kidsStyle.card
+                    )}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="size-10 rounded-xl bg-status-warning-subtle text-status-warning-foreground border border-status-warning/25 flex items-center justify-center shrink-0">
+                        <Award className="size-5" aria-hidden="true" />
+                      </div>
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-sm font-semibold text-foreground leading-tight">
+                          Kids Tokens
+                        </span>
+                        <span className="text-xs text-muted-foreground">Eligible kids only</span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-2.5 min-w-0">
+                      {kidsItems.map((item) => (
+                        <div
+                          key={item.key}
+                          className={cn(
+                            'rounded-xl border px-3 py-2 flex items-center justify-between gap-2.5 min-w-0',
+                            kidsStyle.box
+                          )}
+                        >
+                          <div className="flex flex-col items-start gap-1 min-w-0 flex-1">
+                            <span className="text-[11px] font-semibold uppercase tracking-wider opacity-80">
+                              {item.label}
+                            </span>
+                            <Badge
+                              variant={deltaBadgeVariant(issuancePopup.delta.badges)}
+                              className="max-w-full whitespace-normal text-left leading-tight text-[11px] font-semibold px-2.5 py-0.5"
+                            >
+                              {item.actionText}
+                            </Badge>
+                          </div>
+                          <div className="min-w-11 h-10 px-2 rounded-lg bg-background/80 dark:bg-card/80 border border-current/15 flex items-center justify-center shrink-0">
+                            <span
+                              className={cn(
+                                'text-2xl font-extrabold tracking-tight tabular-nums leading-none',
+                                kidsStyle.number
+                              )}
+                            >
+                              {formatDeltaHeroNumber(issuancePopup.delta.badges)}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
-                <div className="rounded-xl border border-border bg-muted/40 p-4 flex flex-col items-center text-center gap-2.5">
-                  <div className="size-9 rounded-lg bg-status-warning-subtle text-status-warning-foreground flex items-center justify-center">
-                    <Award className="size-5" />
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-xs font-semibold text-foreground">Kids Tokens</span>
-                    <span className="text-[11px] text-muted-foreground">Eligible kids only</span>
-                  </div>
-                  <div className="flex flex-col gap-1.5 w-full">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="text-muted-foreground">Snacks</span>
-                      <Badge
-                        variant={deltaBadgeVariant(issuancePopup.delta.badges)}
-                        className="font-semibold"
-                      >
-                        {formatDeltaAction(
-                          issuancePopup.delta.badges,
-                          'Snacks Token',
-                          'Snacks Tokens'
-                        )}
-                      </Badge>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="text-muted-foreground">Bands</span>
-                      <Badge
-                        variant={deltaBadgeVariant(issuancePopup.delta.badges)}
-                        className="font-semibold"
-                      >
-                        {formatDeltaAction(
-                          issuancePopup.delta.badges,
-                          'Wrist Band',
-                          'Wrist Bands'
-                        )}
-                      </Badge>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <AlertDialogFooter className="sm:justify-center">
-                <AlertDialogAction onClick={() => setIssuancePopup(null)} className="min-w-32">
-                  Done
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </>
-          )}
+                <AlertDialogFooter className="border-t border-border/60 bg-muted/20 px-6 py-4 sm:justify-center">
+                  <AlertDialogAction
+                    onClick={() => setIssuancePopup(null)}
+                    className="w-full sm:w-auto sm:min-w-44 h-10 font-semibold shadow-sm cursor-pointer"
+                  >
+                    Done
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </>
+            );
+          })()}
         </AlertDialogContent>
       </AlertDialog>
     </TooltipProvider>

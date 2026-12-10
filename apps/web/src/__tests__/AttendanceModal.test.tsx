@@ -175,6 +175,8 @@ describe('AttendanceModal', () => {
 
     // Celebratory Token Issuance AlertDialog appears with Lunch Tokens + Kids Tokens (Snacks + Wrist Bands)
     expect(await screen.findByText(/Token Issuance/i)).toBeInTheDocument();
+    expect(screen.getByText('+6')).toBeInTheDocument();
+    expect(screen.getAllByText('+2')).toHaveLength(2);
     expect(screen.getAllByText('Issue +6 Lunch Tokens').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Issue +2 Snacks Tokens').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Issue +2 Wrist Bands').length).toBeGreaterThanOrEqual(1);
@@ -457,5 +459,29 @@ describe('AttendanceModal', () => {
 
     expect(await screen.findByText('Issue +1 Lunch Token')).toBeInTheDocument();
     expect(screen.getAllByText('No Change (0)')).toHaveLength(2);
+  });
+
+  it('preserves Switch data-state checked/unchecked for all attendance toggles wrapped in tooltips', async () => {
+    const user = userEvent.setup();
+    render(<ModalHarness employee={baseEmployee} onSaved={vi.fn()} />);
+
+    const empSwitch = screen.getByRole('switch', { name: 'Employee present' });
+    const spouseSwitch = screen.getByRole('switch', { name: 'Spouse present' });
+    const kid1Switch = screen.getByRole('switch', { name: 'Child 1 present' });
+    const kid2Switch = screen.getByRole('switch', { name: 'Child 2 present' });
+
+    expect(empSwitch).toHaveAttribute('data-state', 'unchecked');
+    expect(spouseSwitch).toHaveAttribute('data-state', 'unchecked');
+    expect(kid1Switch).toHaveAttribute('data-state', 'unchecked');
+    expect(kid2Switch).toHaveAttribute('data-state', 'unchecked');
+
+    await user.click(empSwitch);
+    await user.click(spouseSwitch);
+    await user.click(kid1Switch);
+
+    expect(empSwitch).toHaveAttribute('data-state', 'checked');
+    expect(spouseSwitch).toHaveAttribute('data-state', 'checked');
+    expect(kid1Switch).toHaveAttribute('data-state', 'checked');
+    expect(kid2Switch).toHaveAttribute('data-state', 'unchecked');
   });
 });

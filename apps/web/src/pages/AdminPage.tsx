@@ -12,6 +12,10 @@ import { useAttendanceData } from '@/hooks/use-attendance-data';
 import { SPRING_SNAPPY, pageTransitionProps } from '@/lib/motion';
 import { AppShell } from '@/components/AppShell';
 import { AttendanceModal } from '@/components/AttendanceModal';
+import {
+  AttendanceWarningDialogs,
+  useAttendanceSelection,
+} from '@/components/AttendanceWarningDialogs';
 import { WalkInModal } from '@/components/WalkInModal';
 import { AuditLogTab } from '@/components/admin/AuditLogTab';
 import { DataTab } from '@/components/admin/DataTab';
@@ -50,10 +54,12 @@ export function AdminPage() {
     upsertEmployeeLocally,
   } = useAttendanceData({ scopeCluster: null });
 
-  const openAttendanceFor = (emp: EmployeeWithAttendance) => {
+  const openAttendanceFor = React.useCallback((emp: EmployeeWithAttendance) => {
     setSelectedEmployee(emp);
     setIsAttendanceOpen(true);
-  };
+  }, []);
+
+  const { handleSelectEmployee, warningDialogProps } = useAttendanceSelection(openAttendanceFor);
 
   const handleWalkInCreated = (newEmployee: EmployeeWithAttendance) => {
     upsertEmployeeLocally(newEmployee, true);
@@ -62,7 +68,7 @@ export function AdminPage() {
 
   const handleWalkInUseExisting = (existingEmployee: EmployeeWithAttendance) => {
     upsertEmployeeLocally(existingEmployee, false);
-    openAttendanceFor(existingEmployee);
+    handleSelectEmployee(existingEmployee);
   };
 
   return (
@@ -112,7 +118,7 @@ export function AdminPage() {
               isSyncing={isSyncing}
               recentlyUpdatedIds={recentlyUpdatedIds}
               onSyncNow={() => void syncNow()}
-              onSelectEmployee={openAttendanceFor}
+              onSelectEmployee={handleSelectEmployee}
               onOpenWalkIn={() => setIsWalkInOpen(true)}
             />
           </TabsContent>
@@ -130,6 +136,8 @@ export function AdminPage() {
           </TabsContent>
         </Tabs>
       </motion.div>
+
+      <AttendanceWarningDialogs {...warningDialogProps} />
 
       <AttendanceModal
         employee={selectedEmployee}

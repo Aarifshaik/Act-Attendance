@@ -5,15 +5,12 @@ import {
   MapPin,
   RefreshCw,
   Search,
-  UserCheck,
   UserPlus,
   X,
 } from 'lucide-react';
 import {
   calculateDetailedStats,
-  countPresentMembers,
   hasAnyAttendance,
-  isEmployeeEligible,
   type EmployeeWithAttendance,
 } from '@markme/shared';
 import { useAuth } from '@/contexts/AuthContext';
@@ -21,22 +18,16 @@ import { useAttendanceData } from '@/hooks/use-attendance-data';
 import { pageTransitionProps } from '@/lib/motion';
 import { AppShell } from '@/components/AppShell';
 import { AttendanceModal } from '@/components/AttendanceModal';
+import {
+  AttendanceWarningDialogs,
+  useAttendanceSelection,
+} from '@/components/AttendanceWarningDialogs';
 import { EmployeeTable } from '@/components/EmployeeTable';
 import { StatsStrip } from '@/components/StatsStrip';
 import { WalkInModal } from '@/components/WalkInModal';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
-import { Button, buttonVariants } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
@@ -58,10 +49,16 @@ export function KioskPage() {
   const [isAttendanceOpen, setIsAttendanceOpen] = React.useState(false);
   const [isWalkInOpen, setIsWalkInOpen] = React.useState(false);
 
-  const [eligibilityWarnEmp, setEligibilityWarnEmp] =
-    React.useState<EmployeeWithAttendance | null>(null);
-  const [alreadyMarkedWarnEmp, setAlreadyMarkedWarnEmp] =
-    React.useState<EmployeeWithAttendance | null>(null);
+  const openAttendanceFor = React.useCallback((emp: EmployeeWithAttendance) => {
+    setSelectedEmployee(emp);
+    setIsAttendanceOpen(true);
+  }, []);
+
+  const {
+    handleSelectEmployee: handleRowClick,
+    hasOpenWarning,
+    warningDialogProps,
+  } = useAttendanceSelection(openAttendanceFor);
 
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
 
@@ -82,7 +79,7 @@ export function KioskPage() {
   // Keyboard shortcuts: "/" focuses search, "Esc" clears search when focused or not in modal
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isAttendanceOpen || isWalkInOpen || eligibilityWarnEmp || alreadyMarkedWarnEmp) {
+      if (isAttendanceOpen || isWalkInOpen || hasOpenWarning) {
         return;
       }
       const target = e.target as HTMLElement | null;
@@ -103,7 +100,7 @@ export function KioskPage() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isAttendanceOpen, isWalkInOpen, eligibilityWarnEmp, alreadyMarkedWarnEmp, searchQuery]);
+  }, [isAttendanceOpen, isWalkInOpen, hasOpenWarning, searchQuery]);
 
   const stats = React.useMemo(() => calculateDetailedStats(employees), [employees]);
 
@@ -122,28 +119,6 @@ export function KioskPage() {
       );
     });
   }, [employees, searchQuery, statusFilter]);
-
-  const openAttendanceFor = (emp: EmployeeWithAttendance) => {
-    setSelectedEmployee(emp);
-    setIsAttendanceOpen(true);
-  };
-
-  const handleRowClick = (emp: EmployeeWithAttendance) => {
-    const marked = hasAnyAttendance(emp.attendanceRecord);
-    const eligible = isEmployeeEligible(emp);
-
-    if (marked) {
-      setAlreadyMarkedWarnEmp(emp);
-      return;
-    }
-
-    if (!eligible) {
-      setEligibilityWarnEmp(emp);
-      return;
-    }
-
-    openAttendanceFor(emp);
-  };
 
   const handleWalkInCreated = (newEmployee: EmployeeWithAttendance) => {
     upsertEmployeeLocally(newEmployee, true);
@@ -261,113 +236,7 @@ export function KioskPage() {
         />
       </motion.div>
 
-      {/* Eligibility Warning AlertDialog (Destructive Theming) */}
-      <AlertDialog
-        open={Boolean(eligibilityWarnEmp)}
-        onOpenChange={(open) => {
-          if (!open) setEligibilityWarnEmp(null);
-        }}
-      >
-        <AlertDialogContent className="border-destructive/40">
-          {eligibilityWarnEmp && (
-            <>
-              <AlertDialogHeader>
-                <div className="flex items-center gap-2.5">
-                  <div className="size-9 rounded-lg bg-destructive/15 text-destructive border border-destructive/30 flex items-center justify-center shrink-0">
-                    <AlertTriangle className="size-5" aria-hidden="true" />
-                  </div>
-                  <AlertDialogTitle className="text-destructive">
-                    Employee Not Eligible
-                  </AlertDialogTitle>
-                </div>
-                <AlertDialogDescription>
-                  <span className="font-semibold text-foreground">{eligibilityWarnEmp.name}</span>{' '}
-                  (#{eligibilityWarnEmp.empId}) is listed as{' '}
-                  <span className="font-semibold text-destructive">Not Eligible</span>. Attendance
-                  marked here will be recorded under ineligible headcount (Lunch Tokens only).
-                  Continue to check-in?
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel onClick={() => setEligibilityWarnEmp(null)}>
-                  Cancel
-                </AlertDialogCancel>
-                <AlertDialogAction
-                  className={buttonVariants({ variant: 'destructive' })}
-                  onClick={() => {
-                    const target = eligibilityWarnEmp;
-                    setEligibilityWarnEmp(null);
-                    openAttendanceFor(target);
-                  }}
-                >
-                  Continue Check-In
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </>
-          )}
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Already Marked Warning AlertDialog (Destructive Theming) */}
-      <AlertDialog
-        open={Boolean(alreadyMarkedWarnEmp)}
-        onOpenChange={(open) => {
-          if (!open) setAlreadyMarkedWarnEmp(null);
-        }}
-      >
-        <AlertDialogContent className="border-destructive/40">
-          {alreadyMarkedWarnEmp && (
-            <>
-              <AlertDialogHeader>
-                <div className="flex items-center gap-2.5">
-                  <div className="size-9 rounded-lg bg-destructive/15 text-destructive border border-destructive/30 flex items-center justify-center shrink-0">
-                    <UserCheck className="size-5" aria-hidden="true" />
-                  </div>
-                  <AlertDialogTitle className="text-destructive">
-                    Already Marked Present
-                  </AlertDialogTitle>
-                </div>
-                <AlertDialogDescription className="flex flex-col gap-2">
-                  <span>
-                    <span className="font-semibold text-foreground">
-                      {alreadyMarkedWarnEmp.name}
-                    </span>{' '}
-                    (#{alreadyMarkedWarnEmp.empId}) was already checked in by{' '}
-                    <span className="font-semibold text-foreground">
-                      {alreadyMarkedWarnEmp.attendanceRecord?.markedByName}
-                    </span>{' '}
-                    with{' '}
-                    <span className="font-semibold text-foreground">
-                      {countPresentMembers(alreadyMarkedWarnEmp.attendanceRecord)}
-                    </span>{' '}
-                    attendee(s).
-                  </span>
-                  {!isEmployeeEligible(alreadyMarkedWarnEmp) && (
-                    <Badge variant="destructive" className="w-fit">
-                      Note: Employee eligibility is Not Eligible
-                    </Badge>
-                  )}
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel onClick={() => setAlreadyMarkedWarnEmp(null)}>
-                  Cancel
-                </AlertDialogCancel>
-                <AlertDialogAction
-                  className={buttonVariants({ variant: 'destructive' })}
-                  onClick={() => {
-                    const target = alreadyMarkedWarnEmp;
-                    setAlreadyMarkedWarnEmp(null);
-                    openAttendanceFor(target);
-                  }}
-                >
-                  Edit Attendance
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </>
-          )}
-        </AlertDialogContent>
-      </AlertDialog>
+      <AttendanceWarningDialogs {...warningDialogProps} />
 
       <AttendanceModal
         employee={selectedEmployee}

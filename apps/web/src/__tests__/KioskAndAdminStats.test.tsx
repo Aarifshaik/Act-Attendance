@@ -260,5 +260,15 @@ describe('Kiosk & Admin Stats and Flows', () => {
     // Clear filter restores Vijayawada employee
     await user.click(screen.getByRole('button', { name: /clear region filter/i }));
     expect(screen.getByText('Bhaskar Aechuri')).toBeInTheDocument();
+
+    // Clicking Already Marked employee in Admin Overview shows Already Marked AlertDialog
+    await user.click(screen.getByText('Bhaskar Aechuri'));
+    expect(await screen.findByText('Already Marked Present')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Attendance' }).className).toContain(
+      'bg-destructive'
+    );
+    await user.click(screen.getByRole('button', { name: 'Edit Attendance' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText('Already Marked')).toBeInTheDocument();
   });
 });
