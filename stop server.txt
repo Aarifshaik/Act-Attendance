@@ -1,0 +1,35 @@
+Nothing was run on your VPS.
+
+**Yes — stopping the `markme-api` service immediately closes port `6000`.** Port `6000` is only open while that Node process is listening on it. Do **not** stop `cloudflared` (your other production services use it); just remove the single MarkMe hostname route from the Cloudflare dashboard.
+
+To completely remove everything related to MarkMe without touching your other production apps or databases:
+
+### 1. Stop, disable, and delete the `systemd` service (if you created it)
+```bash
+sudo systemctl stop markme-api
+sudo systemctl disable markme-api
+sudo rm -f /etc/systemd/system/markme-api.service
+sudo systemctl daemon-reload
+```
+*(If you started `node` manually instead of using `systemd`, press `Ctrl+C` or stop that process instead.)*
+
+### 2. Confirm port `6000` is closed
+```bash
+ss -tulpn | grep ':6000' || echo "port 6000 is closed"
+```
+This should print `port 6000 is closed` with no listener remaining.
+
+### 3. Delete the cloned repository (and its `node_modules`, `dist`, `.env`, and SQLite file)
+Everything we installed/built (`node_modules`, `packages/shared/dist`, `apps/api/dist`)—along with any `apps/api/.env` or `data/markme.db` you created—lives inside `/opt/apps/Act-Attendance`. No global npm packages or external databases were created.
+
+Verify the folder first, then delete only that folder:
+```bash
+ls -la /opt/apps/Act-Attendance
+rm -rf /opt/apps/Act-Attendance
+```
+
+### 4. Remove the Cloudflare Tunnel route (if you added one)
+In the **Cloudflare Zero Trust Dashboard → Networks → Tunnels → your tunnel → Public Hostname**:
+- Delete only the hostname pointing to `localhost:6000` (e.g., `api.actcorps.tech`).
+- If the corresponding DNS `CNAME` record remains in your Cloudflare DNS zone, delete just that record.
+- Leave the tunnel itself and all other hostnames untouched.
