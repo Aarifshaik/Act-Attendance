@@ -253,7 +253,7 @@ export function KioskPage() {
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
-            {availableRegions.length > 1 ? (
+            {/* {availableRegions.length > 1 ? (
               <Select value={regionFilter} onValueChange={setRegionFilter}>
                 <SelectTrigger className="w-48" aria-label="Filter by assigned region">
                   <MapPin className="size-3.5 text-muted-foreground mr-1 shrink-0" />
@@ -277,7 +277,7 @@ export function KioskPage() {
                 <MapPin className="size-3.5 text-muted-foreground" />
                 {availableRegions[0]}
               </Badge>
-            ) : null}
+            ) : null} */}
 
             <Button
               type="button"
