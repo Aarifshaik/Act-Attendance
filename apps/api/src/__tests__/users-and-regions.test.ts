@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { AppInstance } from '../app.js';
 import { createTestApp, loginUser } from './helpers.js';
 
-describe('Users RBAC, Last-Admin Guard & Regions CRUD', () => {
+describe('Users RBAC, Multi-Region Enforcement, Last-Admin Guard & Regions CRUD', () => {
   let instance: AppInstance | null = null;
 
   afterEach(async () => {
@@ -13,16 +13,34 @@ describe('Users RBAC, Last-Admin Guard & Regions CRUD', () => {
     }
   });
 
-  it('enforces admin RBAC, user CRUD, duplicate rejection, and last-active-admin guards', async () => {
+  it('enforces admin RBAC, multi-region kiosk validation, last-active-admin guards, and strict region access', async () => {
     instance = await createTestApp();
     const adminLogin = await loginUser(instance.app);
     const adminId = Number(adminLogin.user.id);
+
+    // Seed two regions
+    const vjaReg = await request(instance.app)
+      .post('/api/regions')
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+      .send({ name: 'Vijayawada' });
+    const gntReg = await request(instance.app)
+      .post('/api/regions')
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+      .send({ name: 'Guntur' });
+    const nlrReg = await request(instance.app)
+      .post('/api/regions')
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+      .send({ name: 'Nellore' });
+    const vjaId = vjaReg.body.region.id as number;
+    const gntId = gntReg.body.region.id as number;
+    const nlrId = nlrReg.body.region.id as number;
+    expect(nlrId).toBeGreaterThan(0);
 
     // Last active admin cannot be demoted or deactivated
     const demoteLastRes = await request(instance.app)
       .patch(`/api/users/${adminId}`)
       .set('Authorization', `Bearer ${adminLogin.accessToken}`)
-      .send({ role: 'kiosk' });
+      .send({ role: 'kiosk', regionIds: [vjaId] });
     expect(demoteLastRes.status).toBe(400);
     expect(demoteLastRes.body.code).toBe('LAST_ADMIN_GUARD');
 
@@ -39,35 +57,74 @@ describe('Users RBAC, Last-Admin Guard & Regions CRUD', () => {
     expect(selfDeleteRes.status).toBe(400);
     expect(selfDeleteRes.body.code).toBe('SELF_DELETE_BLOCKED');
 
-    // Create kiosk operator
+    // Kiosk user with 0 regions is rejected
+    const missingRegionsRes = await request(instance.app)
+      .post('/api/users')
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+      .send({
+        username: 'kiosk_empty',
+        password: 'kioskPassword123',
+        displayName: 'No Regions',
+        role: 'kiosk',
+        regionIds: [],
+      });
+    expect(missingRegionsRes.status).toBe(400);
+
+    // Create multi-region kiosk operator (Vijayawada + Guntur)
     const createKioskRes = await request(instance.app)
       .post('/api/users')
       .set('Authorization', `Bearer ${adminLogin.accessToken}`)
       .send({
-        username: 'kiosk_vja',
+        username: 'kiosk_vja_gnt',
         password: 'kioskPassword123',
-        displayName: 'Vijayawada Kiosk',
+        displayName: 'VJA & GNT Kiosk',
         role: 'kiosk',
-        assignedCluster: 'Vijayawada',
+        regionIds: [vjaId, gntId],
       });
     expect(createKioskRes.status).toBe(201);
     expect(createKioskRes.body.user.passwordHash).toBeUndefined();
     expect(createKioskRes.body.user.role).toBe('kiosk');
+    expect(createKioskRes.body.user.assignedRegions).toEqual(['Guntur', 'Vijayawada']);
+    expect(createKioskRes.body.user.assignedRegionIds.sort()).toEqual([vjaId, gntId].sort());
+
+    // Cannot strip all regions from an existing kiosk user
+    const clearRegionsRes = await request(instance.app)
+      .patch(`/api/users/${createKioskRes.body.user.id}`)
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+      .send({ regionIds: [] });
+    expect(clearRegionsRes.status).toBe(400);
+    expect(clearRegionsRes.body.code).toBe('REGIONS_REQUIRED');
 
     // Duplicate username returns 409
     const dupRes = await request(instance.app)
       .post('/api/users')
       .set('Authorization', `Bearer ${adminLogin.accessToken}`)
       .send({
-        username: 'kiosk_vja',
+        username: 'kiosk_vja_gnt',
         password: 'kioskPassword123',
         displayName: 'Dup',
         role: 'kiosk',
+        regionIds: [vjaId],
       });
     expect(dupRes.status).toBe(409);
 
-    // Kiosk user is blocked from admin endpoints
-    const kioskLogin = await loginUser(instance.app, 'kiosk_vja', 'kioskPassword123');
+    // Seed one employee in each of Vijayawada, Guntur, and Nellore
+    for (const [empId, name, cluster] of [
+      ['E-VJA', 'Vja Emp', 'Vijayawada'],
+      ['E-GNT', 'Gnt Emp', 'Guntur'],
+      ['E-NLR', 'Nlr Emp', 'Nellore'],
+    ]) {
+      const r = await request(instance.app)
+        .post('/api/employees/walk-in')
+        .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+        .send({ empId, name, cluster });
+      expect(r.status).toBe(201);
+    }
+
+    // Kiosk user is blocked from admin endpoints and restricted to Vijayawada & Guntur only
+    const kioskLogin = await loginUser(instance.app, 'kiosk_vja_gnt', 'kioskPassword123');
+    expect(kioskLogin.user.assignedRegions).toEqual(['Guntur', 'Vijayawada']);
+
     const forbiddenUsers = await request(instance.app)
       .get('/api/users')
       .set('Authorization', `Bearer ${kioskLogin.accessToken}`);
@@ -78,7 +135,52 @@ describe('Users RBAC, Last-Admin Guard & Regions CRUD', () => {
       .set('Authorization', `Bearer ${kioskLogin.accessToken}`);
     expect(forbiddenAudit.status).toBe(403);
 
-    // Create second admin, then demote first admin safely, then verify remaining admin is protected
+    const empListKiosk = await request(instance.app)
+      .get('/api/employees')
+      .set('Authorization', `Bearer ${kioskLogin.accessToken}`);
+    expect(empListKiosk.status).toBe(200);
+    expect(empListKiosk.body.employees.map((e: { empId: string }) => e.empId).sort()).toEqual([
+      'E-GNT',
+      'E-VJA',
+    ]);
+    expect(empListKiosk.body.regions.map((r: { name: string }) => r.name)).toEqual([
+      'Guntur',
+      'Vijayawada',
+    ]);
+
+    // Asking for an unassigned region returns 403 on both /employees and /sync
+    const forbiddenCluster = await request(instance.app)
+      .get('/api/employees?cluster=Nellore')
+      .set('Authorization', `Bearer ${kioskLogin.accessToken}`);
+    expect(forbiddenCluster.status).toBe(403);
+    expect(forbiddenCluster.body.code).toBe('REGION_FORBIDDEN');
+
+    const forbiddenSync = await request(instance.app)
+      .get('/api/sync?cluster=Nellore')
+      .set('Authorization', `Bearer ${kioskLogin.accessToken}`);
+    expect(forbiddenSync.status).toBe(403);
+
+    // Kiosk cannot create a walk-in in an unassigned or brand-new region
+    const forbiddenWalkIn = await request(instance.app)
+      .post('/api/employees/walk-in')
+      .set('Authorization', `Bearer ${kioskLogin.accessToken}`)
+      .send({ empId: 'W-BAD', name: 'Wrong Region', cluster: 'Nellore' });
+    expect(forbiddenWalkIn.status).toBe(403);
+
+    const forbiddenNewRegionWalkIn = await request(instance.app)
+      .post('/api/employees/walk-in')
+      .set('Authorization', `Bearer ${kioskLogin.accessToken}`)
+      .send({ empId: 'W-NEW', name: 'New Region', cluster: 'UnknownCity' });
+    expect(forbiddenNewRegionWalkIn.status).toBe(403);
+
+    // Kiosk CAN create a walk-in in its assigned region
+    const allowedWalkIn = await request(instance.app)
+      .post('/api/employees/walk-in')
+      .set('Authorization', `Bearer ${kioskLogin.accessToken}`)
+      .send({ empId: 'W-OK', name: 'Guntur Guest', cluster: 'Guntur' });
+    expect(allowedWalkIn.status).toBe(201);
+
+    // Create second admin; demoting without regionIds fails, with regionIds succeeds
     const createAdmin2Res = await request(instance.app)
       .post('/api/users')
       .set('Authorization', `Bearer ${adminLogin.accessToken}`)
@@ -91,12 +193,20 @@ describe('Users RBAC, Last-Admin Guard & Regions CRUD', () => {
     expect(createAdmin2Res.status).toBe(201);
     const admin2Id = createAdmin2Res.body.user.id as number;
 
-    const demoteAdmin2 = await request(instance.app)
+    const demoteWithoutRegions = await request(instance.app)
       .patch(`/api/users/${admin2Id}`)
       .set('Authorization', `Bearer ${adminLogin.accessToken}`)
       .send({ role: 'kiosk' });
+    expect(demoteWithoutRegions.status).toBe(400);
+    expect(demoteWithoutRegions.body.code).toBe('REGIONS_REQUIRED');
+
+    const demoteAdmin2 = await request(instance.app)
+      .patch(`/api/users/${admin2Id}`)
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+      .send({ role: 'kiosk', regionIds: [vjaId] });
     expect(demoteAdmin2.status).toBe(200);
     expect(demoteAdmin2.body.user.role).toBe('kiosk');
+    expect(demoteAdmin2.body.user.assignedRegions).toEqual(['Vijayawada']);
 
     // Delete kiosk user works
     const deleteRes = await request(instance.app)
@@ -133,7 +243,7 @@ describe('Users RBAC, Last-Admin Guard & Regions CRUD', () => {
         password: 'password123',
         displayName: 'Nellore Kiosk',
         role: 'kiosk',
-        assignedCluster: 'Nellore',
+        regionIds: [regionId],
       });
     expect(userRes.status).toBe(201);
 
@@ -166,7 +276,7 @@ describe('Users RBAC, Last-Admin Guard & Regions CRUD', () => {
     const kioskUser = usersList.body.users.find(
       (u: { username: string }) => u.username === 'kiosk_nlr'
     );
-    expect(kioskUser.assignedCluster).toBe('Tirupati');
+    expect(kioskUser.assignedRegions).toEqual(['Tirupati']);
 
     // Delete region
     const delReg = await request(instance.app)

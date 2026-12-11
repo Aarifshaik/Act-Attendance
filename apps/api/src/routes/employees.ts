@@ -2,15 +2,27 @@ import { eq, sql } from 'drizzle-orm';
 import { Router, type RequestHandler } from 'express';
 import { createWalkInSchema, updateEmployeeSchema } from '@markme/shared';
 import type { AppDatabase } from '../db/index.js';
-import { employees, regions } from '../db/schema.js';
+import { attendance, employees, regions } from '../db/schema.js';
 import type { RealtimeEmitters } from '../realtime/socket.js';
 import { recordAuditLog } from '../services/audit.js';
 import {
   getEmployeeWithAttendanceById,
   listEmployeesWithAttendance,
   listRegions,
+  listVisibleEmployeeIds,
 } from '../services/employeesQuery.js';
-import { BadRequestError, ConflictError, NotFoundError } from '../utils/errors.js';
+import {
+  classifyEmployeeAccess,
+  findAllowedRegion,
+  isAdmin,
+  resolveRegionScope,
+} from '../services/regionAccess.js';
+import {
+  BadRequestError,
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+} from '../utils/errors.js';
 import { getQueryString, getStringParam } from '../utils/http.js';
 
 export function createEmployeesRouter(
@@ -22,10 +34,12 @@ export function createEmployeesRouter(
   const router = Router();
 
   router.get('/', requireAuth, (req, res) => {
-    const cluster = getQueryString(req.query.cluster);
+    const user = req.user!;
+    const scope = resolveRegionScope(user, getQueryString(req.query.cluster));
     res.json({
-      employees: listEmployeesWithAttendance(db, { cluster }),
-      regions: listRegions(db),
+      employees: listEmployeesWithAttendance(db, scope),
+      regions: listRegions(db, isAdmin(user) ? undefined : user.assignedRegions),
+      employeeIds: listVisibleEmployeeIds(db, scope),
       syncedAt: new Date().toISOString(),
     });
   });
@@ -33,7 +47,7 @@ export function createEmployeesRouter(
   router.get('/lookup/:empId', requireAuth, (req, res) => {
     const empId = getStringParam(req.params.empId).trim();
     if (!empId) {
-      res.json({ employee: null });
+      res.json({ employee: null, access: null });
       return;
     }
 
@@ -45,10 +59,14 @@ export function createEmployeesRouter(
       .all()[0];
 
     const employee = match ? getEmployeeWithAttendanceById(db, match.empId) : null;
-    res.json({ employee });
+    res.json({
+      employee,
+      access: employee ? classifyEmployeeAccess(req.user!, employee) : null,
+    });
   });
 
   router.post('/walk-in', requireAuth, (req, res) => {
+    const user = req.user!;
     const input = createWalkInSchema.parse(req.body);
     const now = new Date().toISOString();
 
@@ -66,7 +84,12 @@ export function createEmployeesRouter(
           `Employee ID "${existing.empId}" already exists`,
           'EMPLOYEE_EXISTS',
           undefined,
-          existingEmployee ? { employee: existingEmployee } : undefined
+          existingEmployee
+            ? {
+                employee: existingEmployee,
+                access: classifyEmployeeAccess(user, existingEmployee),
+              }
+            : undefined
         );
       }
 
@@ -79,7 +102,14 @@ export function createEmployeesRouter(
 
       let regionAdded = false;
       let clusterName = input.cluster;
-      if (!existingRegion) {
+
+      if (!isAdmin(user)) {
+        // Kiosk users may only register walk-ins into regions they are assigned to, and never create regions.
+        if (!existingRegion || existingRegion.isActive !== 1 || !findAllowedRegion(user, existingRegion.name)) {
+          throw new ForbiddenError('You do not have access to this region', 'REGION_FORBIDDEN');
+        }
+        clusterName = existingRegion.name;
+      } else if (!existingRegion) {
         tx.insert(regions)
           .values({
             name: input.cluster,
@@ -209,11 +239,22 @@ export function createEmployeesRouter(
         throw new Error('Failed to retrieve updated employee');
       }
 
-      return { employee, regionAdded };
+      return { employee, regionAdded, previousCluster: existing.cluster };
     });
 
     if (result.regionAdded) {
       emitters.regionsUpdated({ regions: listRegions(db) });
+    }
+    if (result.previousCluster !== result.employee.cluster) {
+      // Kiosks of the old region must drop the row; the update below re-adds it for the new region.
+      const stillVisibleAt = new Set(
+        [result.employee.cluster, result.employee.attendanceRecord?.checkedInRegion].filter(
+          (r): r is string => Boolean(r)
+        )
+      );
+      if (!stillVisibleAt.has(result.previousCluster)) {
+        emitters.employeeRemoved(result.employee.empId, [result.previousCluster]);
+      }
     }
     emitters.attendanceUpdated({
       empId: result.employee.empId,
@@ -231,7 +272,7 @@ export function createEmployeesRouter(
 
     const now = new Date().toISOString();
 
-    const deletedCluster = db.transaction((tx) => {
+    const deleted = db.transaction((tx) => {
       const existing = tx
         .select()
         .from(employees)
@@ -242,6 +283,13 @@ export function createEmployeesRouter(
       if (!existing) {
         throw new NotFoundError('Employee not found', 'EMPLOYEE_NOT_FOUND');
       }
+
+      const attRow = tx
+        .select({ checkedInRegion: attendance.checkedInRegion })
+        .from(attendance)
+        .where(eq(attendance.empId, empId))
+        .limit(1)
+        .all()[0];
 
       tx.delete(employees).where(eq(employees.empId, empId)).run();
 
@@ -254,10 +302,13 @@ export function createEmployeesRouter(
         createdAt: now,
       });
 
-      return existing.cluster;
+      return { cluster: existing.cluster, checkedInRegion: attRow?.checkedInRegion ?? null };
     });
 
-    emitters.employeeDeleted({ empId, cluster: deletedCluster });
+    emitters.employeeDeleted(
+      { empId, cluster: deleted.cluster },
+      deleted.checkedInRegion ? [deleted.checkedInRegion] : []
+    );
     res.json({ ok: true });
   });
 

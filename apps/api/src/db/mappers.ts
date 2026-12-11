@@ -21,19 +21,26 @@ function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
   }
 }
 
-export function toAuthUser(row: UserRow): AuthUser {
+export function toAuthUser(row: UserRow, assignedRegions: string[] = []): AuthUser {
   return {
     id: row.id,
     username: row.username,
     displayName: row.displayName,
     role: row.role,
-    assignedCluster: row.assignedCluster ?? null,
+    assignedRegions: row.role === 'admin' ? [] : assignedRegions,
   };
 }
 
-export function toUserRecord(row: UserRow): UserRecord {
+export function toUserRecord(
+  row: UserRow,
+  assignedRegions: Array<{ id: number; name: string }> = []
+): UserRecord {
   return {
-    ...toAuthUser(row),
+    ...toAuthUser(
+      row,
+      assignedRegions.map((r) => r.name)
+    ),
+    assignedRegionIds: row.role === 'admin' ? [] : assignedRegions.map((r) => r.id),
     isActive: row.isActive === 1,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -65,6 +72,8 @@ export function toAttendanceRecord(row: AttendanceRow | null | undefined): Atten
     markedByName: row.markedByName,
     markedAt: row.markedAt,
     version: row.version,
+    regionChange: row.regionChange === 1,
+    checkedInRegion: row.checkedInRegion ?? null,
   };
 }
 

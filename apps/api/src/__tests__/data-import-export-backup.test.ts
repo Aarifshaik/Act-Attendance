@@ -181,21 +181,28 @@ describe('Data Import, Multi-Sheet Excel/CSV Export, SQLite Backup & Reset', () 
     const sheetNames = sheets.map((s) => s.sheet);
     expect(sheetNames).toContain('Summary');
     expect(sheetNames).toContain('All Attendance');
+    expect(sheetNames).toContain('Region Changes');
     expect(sheetNames).toContain('Nellore');
     expect(sheetNames).toContain('Vijayawada');
     expect(sheetNames).toContain('Visakhapatnam');
 
-    // Verify formula injection neutralized in Nellore sheet
+    // Verify formula injection neutralized and Walk-In / Region Change columns present in Nellore sheet
     const nelloreRows = await readSheet(excelRes.body, 'Nellore');
+    expect(nelloreRows[0]).toContain('Walk-In');
+    expect(nelloreRows[0]).toContain('Region Change');
+    expect(nelloreRows[0]).toContain('Checked-In Region');
     const injRow = nelloreRows.find((row) => row[0] === 'INJ-1');
     expect(injRow).toBeDefined();
     expect(injRow![1]).toBe("'=CMD(\"calc\")");
+    expect(injRow![16]).toBe('Yes');
+    expect(injRow![17]).toBe('No');
 
     // Filtered CSV export (both status=marked and status=present work)
     const csvRes = await request(instance.app)
       .get('/api/data/export/csv?cluster=Nellore&status=present')
       .set('Authorization', `Bearer ${adminLogin.accessToken}`);
     expect(csvRes.status).toBe(200);
+    expect(csvRes.text).toContain('Walk-In,Region Change,Checked-In Region');
     expect(csvRes.text).toContain("'=CMD(\"\"calc\"\")");
     expect(csvRes.text).toContain("'@SUM(A1:A2) (+Friend, Age 29)");
     // Only the 1 marked employee in Nellore + header row
@@ -272,7 +279,7 @@ describe('Data Import, Multi-Sheet Excel/CSV Export, SQLite Backup & Reset', () 
     const adminLogin = await loginUser(instance.app);
 
     // Create region, kiosk user, extra admin, walk-in employee, and attendance
-    await request(instance.app)
+    const hydReg = await request(instance.app)
       .post('/api/regions')
       .set('Authorization', `Bearer ${adminLogin.accessToken}`)
       .send({ name: 'Hyderabad' });
@@ -285,7 +292,7 @@ describe('Data Import, Multi-Sheet Excel/CSV Export, SQLite Backup & Reset', () 
         password: 'password123',
         displayName: 'Hyd Kiosk',
         role: 'kiosk',
-        assignedCluster: 'Hyderabad',
+        regionIds: [hydReg.body.region.id],
       });
 
     await request(instance.app)

@@ -1,6 +1,6 @@
 import type { Server as HttpServer } from 'node:http';
 import { eq } from 'drizzle-orm';
-import { Server as SocketIOServer } from 'socket.io';
+import { Server as SocketIOServer, type Socket } from 'socket.io';
 import type {
   AttendanceUpdatedEvent,
   AuthUser,
@@ -11,21 +11,51 @@ import type {
 } from '@markme/shared';
 import type { AppEnv } from '../config/env.js';
 import type { AppDatabase } from '../db/index.js';
-import { toAuthUser } from '../db/mappers.js';
 import { users } from '../db/schema.js';
 import { verifyAccessToken } from '../middleware/auth.js';
+import { buildAuthUser } from '../services/userRegions.js';
 
 export interface RealtimeEmitters {
+  /** Sent to admins, the employee's home region and (for region-change check-ins) the check-in region. */
   attendanceUpdated: (payload: AttendanceUpdatedEvent) => void;
   employeeCreated: (payload: EmployeeCreatedEvent) => void;
-  employeeDeleted: (payload: EmployeeDeletedEvent) => void;
+  /** `extraRegions` are additional region rooms (e.g. a region-change check-in region) that held the row. */
+  employeeDeleted: (payload: EmployeeDeletedEvent, extraRegions?: string[]) => void;
+  /** Row stays in the database but is no longer visible to kiosks of these regions. */
+  employeeRemoved: (empId: string, regions: string[]) => void;
   rosterReloaded: (payload: RosterReloadedEvent) => void;
+  /** Each client receives only the regions it may access. */
   regionsUpdated: (payload: RegionsUpdatedEvent) => void;
+  /**
+   * Re-evaluates connected sockets after users/regions change: rooms are rebuilt from the DB,
+   * sockets of deactivated/deleted users are dropped. Pass user ids to limit the refresh.
+   */
+  refreshAccess: (userIds?: number[]) => void;
 }
 
 export interface SocketServerHandle {
   io: SocketIOServer;
   emitters: RealtimeEmitters;
+}
+
+const regionRoom = (name: string) => `region:${name}`;
+
+function applyRooms(socket: Socket, user: AuthUser): void {
+  for (const room of socket.rooms) {
+    if (room === 'all' || room.startsWith('region:')) {
+      socket.leave(room);
+    }
+  }
+
+  if (user.role === 'admin') {
+    socket.join('all');
+    return;
+  }
+
+  // Rooms are derived exclusively from server-side assignments; clients cannot subscribe themselves.
+  for (const region of user.assignedRegions) {
+    socket.join(regionRoom(region));
+  }
 }
 
 export function createSocketServer(
@@ -75,7 +105,7 @@ export function createSocketServer(
         return;
       }
 
-      socket.data.user = toAuthUser(userRow);
+      socket.data.user = buildAuthUser(db, userRow);
       next();
     } catch {
       next(new Error('Unauthorized'));
@@ -84,56 +114,63 @@ export function createSocketServer(
 
   io.on('connection', (socket) => {
     const user = socket.data.user as AuthUser;
-
-    if (user.role === 'admin' || !user.assignedCluster) {
-      socket.join('all');
-    } else {
-      socket.join(`region:${user.assignedCluster}`);
-    }
-
-    socket.on('subscribe:all', () => {
-      for (const room of socket.rooms) {
-        if (room.startsWith('region:')) {
-          socket.leave(room);
-        }
-      }
-      socket.join('all');
-    });
-
-    socket.on('subscribe:region', (cluster: unknown) => {
-      if (typeof cluster !== 'string') return;
-      const trimmed = cluster.trim();
-      if (!trimmed) return;
-
-      for (const room of socket.rooms) {
-        if (room.startsWith('region:')) {
-          socket.leave(room);
-        }
-      }
-
-      if (user.role === 'kiosk' && socket.rooms.has('all')) {
-        socket.leave('all');
-      }
-
-      socket.join(`region:${trimmed}`);
-    });
+    socket.join(`user:${user.id}`);
+    applyRooms(socket, user);
   });
 
   const emitters: RealtimeEmitters = {
     attendanceUpdated: (payload) => {
-      io.to('all').to(`region:${payload.cluster}`).emit('attendance:updated', payload);
+      const rooms = new Set<string>(['all', regionRoom(payload.cluster)]);
+      const checkedIn = payload.employee.attendanceRecord?.checkedInRegion;
+      if (checkedIn) rooms.add(regionRoom(checkedIn));
+      io.to([...rooms]).emit('attendance:updated', payload);
     },
     employeeCreated: (payload) => {
-      io.to('all').to(`region:${payload.cluster}`).emit('employee:created', payload);
+      io.to('all').to(regionRoom(payload.cluster)).emit('employee:created', payload);
     },
-    employeeDeleted: (payload) => {
-      io.to('all').to(`region:${payload.cluster}`).emit('employee:deleted', payload);
+    employeeDeleted: (payload, extraRegions = []) => {
+      const rooms = new Set<string>(['all', regionRoom(payload.cluster)]);
+      for (const region of extraRegions) rooms.add(regionRoom(region));
+      io.to([...rooms]).emit('employee:deleted', payload);
+    },
+    employeeRemoved: (empId, regions) => {
+      if (regions.length === 0) return;
+      io.to(regions.map(regionRoom)).emit('employee:removed', { empId });
     },
     rosterReloaded: (payload) => {
       io.emit('roster:reloaded', payload);
     },
     regionsUpdated: (payload) => {
-      io.emit('regions:updated', payload);
+      for (const socket of io.sockets.sockets.values()) {
+        const user = socket.data.user as AuthUser | undefined;
+        if (!user) continue;
+        if (user.role === 'admin') {
+          socket.emit('regions:updated', payload);
+          continue;
+        }
+        const allowed = new Set(user.assignedRegions.map((r) => r.trim().toLowerCase()));
+        socket.emit('regions:updated', {
+          regions: payload.regions.filter((r) => allowed.has(r.name.trim().toLowerCase())),
+        });
+      }
+    },
+    refreshAccess: (userIds) => {
+      for (const socket of io.sockets.sockets.values()) {
+        const current = socket.data.user as AuthUser | undefined;
+        if (!current) continue;
+        if (userIds && !userIds.includes(current.id)) continue;
+
+        const row = db.select().from(users).where(eq(users.id, current.id)).limit(1).all()[0];
+        if (!row || row.isActive !== 1) {
+          socket.disconnect(true);
+          continue;
+        }
+
+        const next = buildAuthUser(db, row);
+        socket.data.user = next;
+        applyRooms(socket, next);
+        socket.emit('access:changed');
+      }
     },
   };
 

@@ -15,7 +15,7 @@ vi.mock('@/contexts/AuthContext', () => ({
       username: 'admin',
       displayName: 'Event Admin',
       role: 'admin',
-      assignedCluster: null,
+      assignedRegions: [],
     },
     accessToken: 'test-token',
     isBooting: false,
@@ -29,7 +29,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return {
     ...actual,
     employeesApi: {
-      lookup: vi.fn().mockResolvedValue({ employee: null }),
+      lookup: vi.fn().mockResolvedValue({ employee: null, access: null }),
       createWalkIn: vi.fn(),
     },
     regionsApi: {
@@ -45,7 +45,8 @@ vi.mock('@/lib/api', async (importOriginal) => {
             username: 'admin',
             displayName: 'Event Admin',
             role: 'admin',
-            assignedCluster: null,
+            assignedRegions: [],
+            assignedRegionIds: [],
             isActive: true,
             createdAt: '2026-12-01T00:00:00.000Z',
             updatedAt: '2026-12-01T00:00:00.000Z',
@@ -100,6 +101,8 @@ const existingEmployees: EmployeeWithAttendance[] = [
       markedByName: 'Vijayawada Desk',
       markedAt: '2026-12-10T09:00:00.000Z',
       version: 1,
+      regionChange: false,
+      checkedInRegion: null,
     },
   },
 ];
@@ -107,7 +110,7 @@ const existingEmployees: EmployeeWithAttendance[] = [
 describe('WalkInModal, UsersRegionsTab, and ThemeToggle', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(employeesApi.lookup).mockResolvedValue({ employee: null });
+    vi.mocked(employeesApi.lookup).mockResolvedValue({ employee: null, access: null });
     document.documentElement.classList.remove('dark');
     window.localStorage.removeItem('markme-theme');
   });
@@ -193,14 +196,57 @@ describe('WalkInModal, UsersRegionsTab, and ThemeToggle', () => {
 
     await user.click(useExistingBtn);
     expect(employeesApi.createWalkIn).not.toHaveBeenCalled();
-    expect(onUseExisting).toHaveBeenCalledWith(existingEmployees[1]);
+    expect(onUseExisting).toHaveBeenCalledWith(existingEmployees[1], null);
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it('UsersRegionsTab supports password visibility toggle in Create User and Edit User dialogs', async () => {
+  it('WalkInModal handles remote REGION_CHANGE lookup and passes checkedInRegion', async () => {
     const user = userEvent.setup();
+    const onUseExisting = vi.fn();
+    const onOpenChange = vi.fn();
+    const remoteNelloreEmp: EmployeeWithAttendance = {
+      ...existingEmployees[0],
+      empId: 'N-900',
+      name: 'Remote Nellore',
+      cluster: 'Nellore',
+    };
 
-    render(<UsersRegionsTab regions={regions} onRegionsChanged={vi.fn().mockResolvedValue(undefined)} />);
+    vi.mocked(employeesApi.lookup).mockResolvedValueOnce({
+      employee: remoteNelloreEmp,
+      access: 'region_change',
+    });
+
+    render(
+      <WalkInModal
+        open
+        onOpenChange={onOpenChange}
+        regions={regions}
+        employees={[]}
+        defaultCluster="Vijayawada"
+        onCreated={vi.fn()}
+        onUseExisting={onUseExisting}
+      />
+    );
+
+    await user.type(screen.getByLabelText('Employee ID'), 'N-900');
+    expect(await screen.findByText('Region Change Check-In')).toBeInTheDocument();
+
+    const checkInBtn = screen.getByRole('button', { name: /check in \(region change\)/i });
+    await user.click(checkInBtn);
+    expect(onUseExisting).toHaveBeenCalledWith(remoteNelloreEmp, 'Vijayawada');
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('UsersRegionsTab supports multi-region assignment on kiosk creation and password visibility toggle', async () => {
+    const user = userEvent.setup();
+    const twoRegions: RegionRecord[] = [
+      { id: 1, name: 'Vijayawada', isActive: true, createdAt: '2026-12-01T00:00:00.000Z' },
+      { id: 2, name: 'Guntur', isActive: true, createdAt: '2026-12-01T00:00:00.000Z' },
+    ];
+
+    render(
+      <UsersRegionsTab regions={twoRegions} onRegionsChanged={vi.fn().mockResolvedValue(undefined)} />
+    );
 
     expect(await screen.findByText('Event Admin')).toBeInTheDocument();
 
@@ -214,6 +260,14 @@ describe('WalkInModal, UsersRegionsTab, and ThemeToggle', () => {
 
     await user.click(screen.getByRole('button', { name: 'Hide password' }));
     expect(createPwInput).toHaveAttribute('type', 'password');
+
+    // Selecting multiple regions for kiosk user
+    await user.type(screen.getByLabelText('Username'), 'desk.multi');
+    await user.type(screen.getByLabelText('Display Name'), 'Multi Desk');
+    await user.type(createPwInput, 'secret123');
+    await user.click(screen.getByLabelText('Vijayawada'));
+    await user.click(screen.getByLabelText('Guntur'));
+    expect(screen.getByText('(2 selected)')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
 

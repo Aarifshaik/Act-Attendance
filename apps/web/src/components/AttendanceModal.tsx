@@ -118,6 +118,8 @@ interface AttendanceModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved: (employee: EmployeeWithAttendance) => void;
+  onDeleted?: (empId: string) => void;
+  checkedInRegion?: string | null;
 }
 
 let rowCounter = 0;
@@ -207,7 +209,8 @@ function buildDraftFromEmployee(emp: EmployeeWithAttendance): DraftState {
 function validateAttendanceDraft(
   draft: DraftState,
   employee: EmployeeWithAttendance,
-  showChildrenSection: boolean
+  showChildrenSection: boolean,
+  allowReset: boolean
 ): ValidationResult {
   const kids: ValidationResult['kids'] = {};
   const others: ValidationResult['others'] = {};
@@ -308,7 +311,7 @@ function validateAttendanceDraft(
     draft.others.some((o) => o.name.trim().length > 0);
 
   let noAttendees: string | undefined;
-  if (!anyPresent && issues.length === 0) {
+  if (!anyPresent && !allowReset && issues.length === 0) {
     noAttendees = 'Select at least one attendee (Employee, Spouse, Child, or Other) before saving.';
     issues.push({
       id: 'issue-no-attendees',
@@ -378,6 +381,8 @@ export function AttendanceModal({
   open,
   onOpenChange,
   onSaved,
+  onDeleted,
+  checkedInRegion = null,
 }: AttendanceModalProps) {
   const { user } = useAuth();
   const [baselineEmployee, setBaselineEmployee] =
@@ -395,6 +400,8 @@ export function AttendanceModal({
   const [issuancePopup, setIssuancePopup] = React.useState<{
     employee: EmployeeWithAttendance;
     delta: TokenBadgeDelta;
+    isReset: boolean;
+    isDeleted: boolean;
   } | null>(null);
   const errorSummaryRef = React.useRef<HTMLDivElement | null>(null);
 
@@ -421,13 +428,14 @@ export function AttendanceModal({
 
   const activeEmployee = baselineEmployee ?? employee;
   const showChildrenSection = activeEmployee ? canHaveEligibleChildren(activeEmployee) : false;
+  const allowReset = Boolean(activeEmployee && hasAnyAttendance(activeEmployee.attendanceRecord));
 
   const liveValidation = React.useMemo<ValidationResult>(() => {
     if (!draft || !activeEmployee) {
       return { kids: {}, others: {}, issues: [] };
     }
-    return validateAttendanceDraft(draft, activeEmployee, showChildrenSection);
-  }, [draft, activeEmployee, showChildrenSection]);
+    return validateAttendanceDraft(draft, activeEmployee, showChildrenSection, allowReset);
+  }, [draft, activeEmployee, showChildrenSection, allowReset]);
 
   const visibleValidation: ValidationResult = hasAttemptedSubmit
     ? liveValidation
@@ -538,12 +546,32 @@ export function AttendanceModal({
     }
   };
 
+  const handleResetAllSelections = () => {
+    if (!activeEmployee) return;
+    setActiveTooltipKey(null);
+    setDraft({
+      employee: false,
+      spouse: false,
+      kid1: false,
+      kid2: false,
+      kid3: false,
+      kidNames: showChildrenSection
+        ? {
+            kid1: activeEmployee.kids[0]?.name ?? '',
+            kid2: activeEmployee.kids[1]?.name ?? '',
+            kid3: activeEmployee.kids[2]?.name ?? '',
+          }
+        : { kid1: '', kid2: '', kid3: '' },
+      others: [],
+    });
+  };
+
   const submitAttendance = async (forceOverwrite = false, overrideVersion?: number | null) => {
     if (!activeEmployee || !draft) return;
     setFormError(null);
     setHasAttemptedSubmit(true);
 
-    const check = validateAttendanceDraft(draft, activeEmployee, showChildrenSection);
+    const check = validateAttendanceDraft(draft, activeEmployee, showChildrenSection, allowReset);
     if (check.issues.length > 0) {
       const firstIssue = check.issues[0];
       setActiveTooltipKey(firstIssue.tooltipKey);
@@ -578,6 +606,7 @@ export function AttendanceModal({
           ? overrideVersion
           : (activeEmployee.attendanceRecord?.version ?? null),
       forceOverwrite,
+      ...(checkedInRegion ? { checkedInRegion } : {}),
     };
 
     const parsed = saveAttendanceSchema.safeParse(payload);
@@ -592,11 +621,17 @@ export function AttendanceModal({
       setConflictLatest(null);
       setHasAttemptedSubmit(false);
       setActiveTooltipKey(null);
-      onSaved(res.employee);
+      if (res.deleted || res.visible === false) {
+        onDeleted?.(activeEmployee.empId);
+      } else {
+        onSaved(res.employee);
+      }
       onOpenChange(false);
       setIssuancePopup({
         employee: res.employee,
         delta: res.tokenBadgeDelta,
+        isReset: Boolean(res.reset),
+        isDeleted: Boolean(res.deleted),
       });
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && err.code === 'VERSION_CONFLICT') {
@@ -641,6 +676,15 @@ export function AttendanceModal({
 
   const eligible = activeEmployee ? isEmployeeEligible(activeEmployee) : false;
   const previousRecord = activeEmployee?.attendanceRecord ?? null;
+  const isResetting = allowReset && livePresentCount === 0;
+  const effectiveCheckInRegion =
+    checkedInRegion ?? previousRecord?.checkedInRegion ?? null;
+  const isRegionChange = Boolean(
+    previousRecord?.regionChange ||
+      (checkedInRegion &&
+        activeEmployee &&
+        checkedInRegion.trim().toLowerCase() !== activeEmployee.cluster.trim().toLowerCase())
+  );
 
   return (
     <TooltipProvider delayDuration={150}>
@@ -659,6 +703,12 @@ export function AttendanceModal({
                       {activeEmployee.eligibility}
                     </Badge>
                     {activeEmployee.isWalkIn && <Badge variant="secondary">Walk-In</Badge>}
+                    {isRegionChange && (
+                      <Badge variant="warning">
+                        Region Change
+                        {effectiveCheckInRegion ? ` • ${effectiveCheckInRegion}` : ''}
+                      </Badge>
+                    )}
                   </div>
                   <DialogDescription className="flex items-center gap-3 text-xs pt-0.5">
                     <span className="inline-flex items-center gap-1">
@@ -825,6 +875,24 @@ export function AttendanceModal({
                             {countPresentMembers(previousRecord)}
                           </span>
                         </div>
+                        {previousRecord.regionChange && previousRecord.checkedInRegion && (
+                          <div className="flex justify-between">
+                            <span>Checked in at</span>
+                            <span className="font-medium text-foreground">
+                              {previousRecord.checkedInRegion}
+                            </span>
+                          </div>
+                        )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={handleResetAllSelections}
+                          disabled={isSaving || livePresentCount === 0}
+                          className="mt-1.5 w-full border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        >
+                          Clear All Attendees
+                        </Button>
                       </CardContent>
                     </Card>
                   )}
@@ -832,6 +900,24 @@ export function AttendanceModal({
 
                 {/* Right Column: Switches & Dynamic Others */}
                 <div className="md:col-span-8 p-5 flex flex-col gap-5">
+                  {isResetting && (
+                    <Alert variant="destructive">
+                      <AlertTriangle aria-hidden="true" />
+                      <div>
+                        <AlertTitle>
+                          {activeEmployee.isWalkIn
+                            ? 'Walk-In Will Be Removed'
+                            : 'Attendance Will Be Reset'}
+                        </AlertTitle>
+                        <AlertDescription className="text-xs">
+                          {activeEmployee.isWalkIn
+                            ? 'All attendees are deselected. Saving will reset attendance and delete this walk-in employee record.'
+                            : 'All attendees are deselected. Saving will clear this attendance record and return the employee to Pending.'}
+                        </AlertDescription>
+                      </div>
+                    </Alert>
+                  )}
+
                   {!eligible && (
                     <Alert variant="destructive">
                       <AlertTriangle aria-hidden="true" />
@@ -1318,6 +1404,7 @@ export function AttendanceModal({
                 </Button>
                 <Button
                   type="button"
+                  variant={isResetting ? 'destructive' : 'default'}
                   onClick={() => void submitAttendance(false)}
                   disabled={isSaving}
                 >
@@ -1325,6 +1412,11 @@ export function AttendanceModal({
                     <>
                       <Loader2 className="animate-spin" data-icon="inline-start" />
                       Saving...
+                    </>
+                  ) : isResetting ? (
+                    <>
+                      <Trash2 data-icon="inline-start" />
+                      {activeEmployee.isWalkIn ? 'Reset & Delete Walk-In' : 'Reset Attendance'}
                     </>
                   ) : (
                     <>
@@ -1383,10 +1475,20 @@ export function AttendanceModal({
                     <CheckCircle2 className="size-7" aria-hidden="true" />
                   </motion.div>
                   <AlertDialogTitle className="text-xl font-bold tracking-tight">
-                    Token Issuance
+                    {issuancePopup.isReset
+                      ? issuancePopup.isDeleted
+                        ? 'Walk-In Removed'
+                        : 'Attendance Reset'
+                      : 'Token Issuance'}
                   </AlertDialogTitle>
                   <AlertDialogDescription className="flex flex-wrap items-center justify-center gap-1.5 text-sm">
-                    <span>Attendance saved for</span>
+                    <span>
+                      {issuancePopup.isReset
+                        ? issuancePopup.isDeleted
+                          ? 'Attendance reset & walk-in deleted for'
+                          : 'Attendance reset to Pending for'
+                        : 'Attendance saved for'}
+                    </span>
                     <span className="font-semibold text-foreground">
                       {issuancePopup.employee.name}
                     </span>

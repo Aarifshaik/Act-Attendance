@@ -130,10 +130,15 @@ export function AppShell({ socketStatus, children }: AppShellProps) {
                       <ShieldCheck className="size-3 text-primary" aria-hidden="true" />
                       {user.role}
                     </span>
-                    {user.assignedCluster && (
-                      <span className="inline-flex items-center gap-0.5">
-                        <MapPin className="size-3" aria-hidden="true" />
-                        {user.assignedCluster}
+                    {user.assignedRegions.length > 0 && (
+                      <span
+                        className="inline-flex items-center gap-0.5 max-w-[180px] truncate"
+                        title={user.assignedRegions.join(', ')}
+                      >
+                        <MapPin className="size-3 shrink-0" aria-hidden="true" />
+                        {user.assignedRegions.length <= 2
+                          ? user.assignedRegions.join(', ')
+                          : `${user.assignedRegions[0]} +${user.assignedRegions.length - 1}`}
                       </span>
                     )}
                   </div>

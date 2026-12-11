@@ -44,7 +44,7 @@ function waitForEvent<T>(socket: Socket, event: string, timeoutMs = 2000): Promi
   });
 }
 
-describe('Socket.IO Real-time Multi-Client Broadcasts', () => {
+describe('Socket.IO Real-time Multi-Client Broadcasts & Strict Room Isolation', () => {
   let instance: AppInstance | null = null;
   const sockets: Socket[] = [];
 
@@ -60,7 +60,7 @@ describe('Socket.IO Real-time Multi-Client Broadcasts', () => {
     }
   });
 
-  it('rejects unauthenticated sockets and broadcasts attendance:updated across subscribed clients within 2s', async () => {
+  it('enforces server-derived region rooms, broadcasts REGION_CHANGE to both regions, and updates rooms on user edit', async () => {
     instance = await createTestApp();
     await new Promise<void>((resolve) => {
       instance!.server.listen(0, () => resolve());
@@ -76,7 +76,18 @@ describe('Socket.IO Real-time Multi-Client Broadcasts', () => {
 
     const adminLogin = await loginUser(instance.app);
 
-    // Create two kiosk users for Vijayawada and Nellore
+    const vjaReg = await request(instance.app)
+      .post('/api/regions')
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+      .send({ name: 'Vijayawada' });
+    const nlrReg = await request(instance.app)
+      .post('/api/regions')
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+      .send({ name: 'Nellore' });
+
+    const vjaId = vjaReg.body.region.id as number;
+    const nlrId = nlrReg.body.region.id as number;
+
     await request(instance.app)
       .post('/api/users')
       .set('Authorization', `Bearer ${adminLogin.accessToken}`)
@@ -85,10 +96,10 @@ describe('Socket.IO Real-time Multi-Client Broadcasts', () => {
         password: 'password123',
         displayName: 'VJA Kiosk',
         role: 'kiosk',
-        assignedCluster: 'Vijayawada',
+        regionIds: [vjaId],
       });
 
-    await request(instance.app)
+    const nlrUserRes = await request(instance.app)
       .post('/api/users')
       .set('Authorization', `Bearer ${adminLogin.accessToken}`)
       .send({
@@ -96,8 +107,9 @@ describe('Socket.IO Real-time Multi-Client Broadcasts', () => {
         password: 'password123',
         displayName: 'NLR Kiosk',
         role: 'kiosk',
-        assignedCluster: 'Nellore',
+        regionIds: [nlrId],
       });
+    const nlrUserId = nlrUserRes.body.user.id as number;
 
     const vjaLogin = await loginUser(instance.app, 'vja_kiosk', 'password123');
     const nlrLogin = await loginUser(instance.app, 'nlr_kiosk', 'password123');
@@ -112,14 +124,26 @@ describe('Socket.IO Real-time Multi-Client Broadcasts', () => {
         cluster: 'Vijayawada',
       });
 
+    // Create another employee in Nellore to test REGION_CHANGE broadcast
+    await request(instance.app)
+      .post('/api/employees/walk-in')
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+      .send({
+        empId: 'EMP-NLR-RT',
+        name: 'Nellore Guest',
+        cluster: 'Nellore',
+      });
+
     const adminSocket = await connectSocket(port, adminLogin.accessToken);
     const vjaSocket = await connectSocket(port, vjaLogin.accessToken);
     const nlrSocket = await connectSocket(port, nlrLogin.accessToken);
     sockets.push(adminSocket, vjaSocket, nlrSocket);
 
     let nlrReceivedVjaEvent = false;
-    nlrSocket.on('attendance:updated', () => {
-      nlrReceivedVjaEvent = true;
+    nlrSocket.on('attendance:updated', (payload) => {
+      if (payload.empId === 'EMP-RT-1') {
+        nlrReceivedVjaEvent = true;
+      }
     });
 
     const adminPromise = waitForEvent<AttendanceUpdatedEvent>(adminSocket, 'attendance:updated', 2000);
@@ -148,11 +172,38 @@ describe('Socket.IO Real-time Multi-Client Broadcasts', () => {
     expect(vjaEvent.empId).toBe('EMP-RT-1');
     expect(nlrReceivedVjaEvent).toBe(false);
 
-    // Nellore kiosk switches to 'all' and receives subsequent update
-    nlrSocket.emit('subscribe:all');
-    await new Promise((r) => setTimeout(r, 50));
+    // REGION_CHANGE check-in at Vijayawada for a Nellore employee notifies BOTH Vijayawada and Nellore
+    const vjaGuestPromise = waitForEvent<AttendanceUpdatedEvent>(vjaSocket, 'attendance:updated', 2000);
+    const nlrGuestPromise = waitForEvent<AttendanceUpdatedEvent>(nlrSocket, 'attendance:updated', 2000);
 
-    const nlrPromise = waitForEvent<AttendanceUpdatedEvent>(nlrSocket, 'attendance:updated', 2000);
+    const guestRes = await request(instance.app)
+      .put('/api/attendance/EMP-NLR-RT')
+      .set('Authorization', `Bearer ${vjaLogin.accessToken}`)
+      .send({
+        employee: true,
+        spouse: false,
+        kid1: false,
+        kid2: false,
+        kid3: false,
+        kidNames: {},
+        others: [],
+      });
+    expect(guestRes.status).toBe(200);
+
+    const [vjaGuestEvent, nlrGuestEvent] = await Promise.all([vjaGuestPromise, nlrGuestPromise]);
+    expect(vjaGuestEvent.employee.attendanceRecord?.regionChange).toBe(true);
+    expect(nlrGuestEvent.employee.attendanceRecord?.regionChange).toBe(true);
+    expect(nlrGuestEvent.employee.attendanceRecord?.checkedInRegion).toBe('Vijayawada');
+
+    // Admin adds Vijayawada to nlr_kiosk -> socket receives access:changed and now receives Vijayawada events
+    const accessChangedPromise = waitForEvent<void>(nlrSocket, 'access:changed', 2000);
+    await request(instance.app)
+      .patch(`/api/users/${nlrUserId}`)
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+      .send({ regionIds: [nlrId, vjaId] });
+    await accessChangedPromise;
+
+    const nlrVjaPromise = waitForEvent<AttendanceUpdatedEvent>(nlrSocket, 'attendance:updated', 2000);
     await request(instance.app)
       .put('/api/attendance/EMP-RT-1')
       .set('Authorization', `Bearer ${adminLogin.accessToken}`)
@@ -167,7 +218,17 @@ describe('Socket.IO Real-time Multi-Client Broadcasts', () => {
         expectedVersion: 1,
       });
 
-    const nlrEvent = await nlrPromise;
-    expect(nlrEvent.employee.attendanceRecord?.version).toBe(2);
+    const nlrVjaEvent = await nlrVjaPromise;
+    expect(nlrVjaEvent.employee.attendanceRecord?.version).toBe(2);
+
+    // Deactivating nlr_kiosk disconnects its live socket
+    const disconnectPromise = new Promise<void>((resolve) => {
+      nlrSocket.once('disconnect', () => resolve());
+    });
+    await request(instance.app)
+      .patch(`/api/users/${nlrUserId}`)
+      .set('Authorization', `Bearer ${adminLogin.accessToken}`)
+      .send({ isActive: false });
+    await disconnectPromise;
   });
 });

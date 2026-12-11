@@ -19,7 +19,6 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   display_name TEXT NOT NULL,
   role TEXT NOT NULL CHECK(role IN ('admin','kiosk')),
-  assigned_cluster TEXT,
   is_active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -41,6 +40,13 @@ CREATE TABLE IF NOT EXISTS regions (
   is_active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS user_regions (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  region_id INTEGER NOT NULL REFERENCES regions(id) ON DELETE CASCADE,
+  PRIMARY KEY (user_id, region_id)
+);
+CREATE INDEX IF NOT EXISTS idx_user_regions_region_id ON user_regions(region_id);
 
 CREATE TABLE IF NOT EXISTS employees (
   emp_id TEXT PRIMARY KEY,
@@ -69,7 +75,9 @@ CREATE TABLE IF NOT EXISTS attendance (
   marked_by TEXT NOT NULL,
   marked_by_name TEXT NOT NULL,
   marked_at TEXT NOT NULL,
-  version INTEGER NOT NULL DEFAULT 1
+  version INTEGER NOT NULL DEFAULT 1,
+  region_change INTEGER NOT NULL DEFAULT 0,
+  checked_in_region TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_attendance_marked_at ON attendance(marked_at);
 
@@ -90,6 +98,18 @@ CREATE TABLE IF NOT EXISTS app_meta (
 );
 `;
 
+function ensureColumn(
+  sqlite: Database.Database,
+  table: string,
+  column: string,
+  definition: string
+): void {
+  const columns = sqlite.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!columns.some((c) => c.name === column)) {
+    sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
 export function createDatabase(dbPath: string): DatabaseConnection {
   const isMemory = dbPath === ':memory:' || dbPath.startsWith('file::memory:');
   if (!isMemory) {
@@ -102,6 +122,12 @@ export function createDatabase(dbPath: string): DatabaseConnection {
   sqlite.pragma('foreign_keys = ON');
   sqlite.pragma('busy_timeout = 5000');
   sqlite.exec(INIT_SQL);
+  // Forward-only column additions for databases created before region-change tracking.
+  ensureColumn(sqlite, 'attendance', 'region_change', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(sqlite, 'attendance', 'checked_in_region', 'TEXT');
+  sqlite.exec(
+    'CREATE INDEX IF NOT EXISTS idx_attendance_checked_in_region ON attendance(checked_in_region)'
+  );
 
   const db = drizzle(sqlite, { schema });
   return { db, sqlite, dbPath };

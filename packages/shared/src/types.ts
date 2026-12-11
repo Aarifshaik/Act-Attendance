@@ -5,10 +5,12 @@ export interface AuthUser {
   username: string;
   displayName: string;
   role: UserRole;
-  assignedCluster: string | null;
+  /** Region names this user may access. Always empty for admins (admins implicitly access every region). */
+  assignedRegions: string[];
 }
 
 export interface UserRecord extends AuthUser {
+  assignedRegionIds: number[];
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -52,7 +54,19 @@ export interface AttendanceRecord {
   markedByName: string;
   markedAt: string;
   version: number;
+  /** True when attendance was recorded at a region other than the employee's home region. */
+  regionChange: boolean;
+  /** Region of the kiosk where a region-change check-in happened. */
+  checkedInRegion: string | null;
 }
+
+/**
+ * How the requesting user relates to an employee:
+ * - home: employee belongs to one of the user's regions (or user is admin)
+ * - region_change: employee belongs to another region; attendance may be recorded as REGION_CHANGE
+ * - locked: employee belongs to another region and already has attendance recorded elsewhere
+ */
+export type EmployeeAccess = 'home' | 'region_change' | 'locked';
 
 export interface EmployeeWithAttendance {
   empId: string;
@@ -159,6 +173,10 @@ export interface EmployeeCreatedEvent {
 export interface EmployeeDeletedEvent {
   empId: string;
   cluster: string;
+}
+
+export interface EmployeeRemovedEvent {
+  empId: string;
 }
 
 export interface RosterReloadedEvent {

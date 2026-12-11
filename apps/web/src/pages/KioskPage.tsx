@@ -29,23 +29,33 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 type StatusFilter = 'all' | 'pending' | 'present';
 
 export function KioskPage() {
   const { user } = useAuth();
-  const assignedCluster = user?.assignedCluster ?? null;
+  const assignedRegions = React.useMemo(
+    () => user?.assignedRegions ?? [],
+    [user?.assignedRegions]
+  );
 
-  const [showAllRegions, setShowAllRegions] = React.useState<boolean>(() => !assignedCluster);
+  const [regionFilter, setRegionFilter] = React.useState<string>('ALL');
   const [searchQuery, setSearchQuery] = React.useState('');
   const [statusFilter, setStatusFilter] = React.useState<StatusFilter>('all');
 
   const [selectedEmployee, setSelectedEmployee] = React.useState<EmployeeWithAttendance | null>(
     null
   );
+  const [pendingCheckInRegion, setPendingCheckInRegion] = React.useState<string | null>(null);
   const [isAttendanceOpen, setIsAttendanceOpen] = React.useState(false);
   const [isWalkInOpen, setIsWalkInOpen] = React.useState(false);
 
@@ -62,8 +72,6 @@ export function KioskPage() {
 
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
 
-  const activeScopeCluster = showAllRegions ? null : assignedCluster;
-
   const {
     employees,
     regions,
@@ -74,7 +82,25 @@ export function KioskPage() {
     recentlyUpdatedIds,
     syncNow,
     upsertEmployeeLocally,
-  } = useAttendanceData({ scopeCluster: activeScopeCluster });
+    removeEmployeeLocally,
+  } = useAttendanceData();
+
+  const availableRegions = React.useMemo(() => {
+    if (user?.role === 'admin') {
+      return regions.map((r) => r.name);
+    }
+    return assignedRegions.length > 0 ? assignedRegions : regions.map((r) => r.name);
+  }, [user?.role, assignedRegions, regions]);
+
+  // Reset the view filter if the user's region assignments change and exclude the current filter.
+  React.useEffect(() => {
+    if (
+      regionFilter !== 'ALL' &&
+      !availableRegions.some((r) => r.toLowerCase() === regionFilter.toLowerCase())
+    ) {
+      setRegionFilter('ALL');
+    }
+  }, [availableRegions, regionFilter]);
 
   // Keyboard shortcuts: "/" focuses search, "Esc" clears search when focused or not in modal
   React.useEffect(() => {
@@ -102,11 +128,24 @@ export function KioskPage() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isAttendanceOpen, isWalkInOpen, hasOpenWarning, searchQuery]);
 
-  const stats = React.useMemo(() => calculateDetailedStats(employees), [employees]);
+  const regionScopedEmployees = React.useMemo(() => {
+    if (regionFilter === 'ALL') return employees;
+    const target = regionFilter.trim().toLowerCase();
+    return employees.filter(
+      (emp) =>
+        emp.cluster.trim().toLowerCase() === target ||
+        emp.attendanceRecord?.checkedInRegion?.trim().toLowerCase() === target
+    );
+  }, [employees, regionFilter]);
+
+  const stats = React.useMemo(
+    () => calculateDetailedStats(regionScopedEmployees),
+    [regionScopedEmployees]
+  );
 
   const filteredEmployees = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return employees.filter((emp) => {
+    return regionScopedEmployees.filter((emp) => {
       const marked = hasAnyAttendance(emp.attendanceRecord);
       if (statusFilter === 'pending' && marked) return false;
       if (statusFilter === 'present' && !marked) return false;
@@ -115,22 +154,48 @@ export function KioskPage() {
       return (
         emp.empId.toLowerCase().includes(q) ||
         emp.name.toLowerCase().includes(q) ||
-        emp.cluster.toLowerCase().includes(q)
+        emp.cluster.toLowerCase().includes(q) ||
+        (emp.attendanceRecord?.checkedInRegion?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [employees, searchQuery, statusFilter]);
+  }, [regionScopedEmployees, searchQuery, statusFilter]);
+
+  const handleSelectRow = React.useCallback(
+    (emp: EmployeeWithAttendance) => {
+      setPendingCheckInRegion(null);
+      handleRowClick(emp);
+    },
+    [handleRowClick]
+  );
 
   const handleWalkInCreated = (newEmployee: EmployeeWithAttendance) => {
+    setPendingCheckInRegion(null);
     upsertEmployeeLocally(newEmployee, true);
     openAttendanceFor(newEmployee);
   };
 
-  const handleWalkInUseExisting = (existingEmployee: EmployeeWithAttendance) => {
-    upsertEmployeeLocally(existingEmployee, false);
+  const handleWalkInUseExisting = (
+    existingEmployee: EmployeeWithAttendance,
+    checkedInRegion?: string | null
+  ) => {
+    setPendingCheckInRegion(checkedInRegion ?? null);
+    if (!checkedInRegion) {
+      upsertEmployeeLocally(existingEmployee, false);
+    }
     handleRowClick(existingEmployee);
   };
 
-  const scopeLabel = activeScopeCluster ? activeScopeCluster : 'All Regions';
+  const scopeLabel =
+    regionFilter !== 'ALL'
+      ? regionFilter
+      : availableRegions.length === 1
+        ? availableRegions[0]
+        : availableRegions.length > 1
+          ? availableRegions.join(', ')
+          : 'All Regions';
+
+  const hasAnyRegionChange = employees.some((e) => Boolean(e.attendanceRecord?.regionChange));
+  const showRegionColumn = availableRegions.length > 1 || hasAnyRegionChange;
 
   return (
     <AppShell socketStatus={socketStatus}>
@@ -175,7 +240,7 @@ export function KioskPage() {
             >
               <TabsList>
                 <TabsTrigger value="all">
-                  All ({employees.length})
+                  All ({regionScopedEmployees.length})
                 </TabsTrigger>
                 <TabsTrigger value="pending">
                   Pending ({stats.pendingEmployees})
@@ -188,24 +253,31 @@ export function KioskPage() {
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
-            <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-1.5">
-              <MapPin className="size-3.5 text-muted-foreground" />
-              <Label htmlFor="all-regions-switch" className="text-xs font-medium cursor-pointer">
-                All Regions
-              </Label>
-              <Switch
-                id="all-regions-switch"
-                aria-label="All Regions"
-                checked={showAllRegions}
-                disabled={!assignedCluster}
-                onCheckedChange={setShowAllRegions}
-              />
-              {!showAllRegions && assignedCluster && (
-                <Badge variant="outline" className="text-[11px] px-2 py-0">
-                  {assignedCluster}
-                </Badge>
-              )}
-            </div>
+            {availableRegions.length > 1 ? (
+              <Select value={regionFilter} onValueChange={setRegionFilter}>
+                <SelectTrigger className="w-48" aria-label="Filter by assigned region">
+                  <MapPin className="size-3.5 text-muted-foreground mr-1 shrink-0" />
+                  <SelectValue placeholder="All Assigned Regions" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="ALL">
+                      {user?.role === 'admin' ? 'All Regions' : 'All Assigned Regions'}
+                    </SelectItem>
+                    {availableRegions.map((name) => (
+                      <SelectItem key={name} value={name}>
+                        {name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            ) : availableRegions.length === 1 ? (
+              <Badge variant="outline" className="gap-1.5 px-3 py-1.5 text-xs font-medium">
+                <MapPin className="size-3.5 text-muted-foreground" />
+                {availableRegions[0]}
+              </Badge>
+            ) : null}
 
             <Button
               type="button"
@@ -230,9 +302,9 @@ export function KioskPage() {
         <EmployeeTable
           employees={filteredEmployees}
           recentlyUpdatedIds={recentlyUpdatedIds}
-          onSelectEmployee={handleRowClick}
+          onSelectEmployee={handleSelectRow}
           isLoading={isLoading}
-          showRegionColumn={showAllRegions}
+          showRegionColumn={showRegionColumn}
         />
       </motion.div>
 
@@ -243,9 +315,14 @@ export function KioskPage() {
         open={isAttendanceOpen}
         onOpenChange={(nextOpen) => {
           setIsAttendanceOpen(nextOpen);
-          if (!nextOpen) setSelectedEmployee(null);
+          if (!nextOpen) {
+            setSelectedEmployee(null);
+            setPendingCheckInRegion(null);
+          }
         }}
+        checkedInRegion={pendingCheckInRegion}
         onSaved={(updated) => upsertEmployeeLocally(updated, true)}
+        onDeleted={(empId) => removeEmployeeLocally(empId)}
       />
 
       <WalkInModal
@@ -253,7 +330,9 @@ export function KioskPage() {
         onOpenChange={setIsWalkInOpen}
         regions={regions}
         employees={employees}
-        defaultCluster={activeScopeCluster ?? assignedCluster}
+        defaultCluster={
+          regionFilter !== 'ALL' ? regionFilter : (availableRegions[0] ?? null)
+        }
         onCreated={handleWalkInCreated}
         onUseExisting={handleWalkInUseExisting}
       />

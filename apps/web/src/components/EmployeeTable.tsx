@@ -191,11 +191,24 @@ export function EmployeeTable({
                   )}
                 >
                   <TableCell className="font-mono text-xs font-medium text-foreground">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <span>{emp.empId}</span>
                       {emp.isWalkIn && (
                         <Badge variant="outline" className="text-[10px] px-1.5 py-0">
                           Walk-In
+                        </Badge>
+                      )}
+                      {emp.attendanceRecord?.regionChange && (
+                        <Badge
+                          variant="warning"
+                          className="text-[10px] px-1.5 py-0"
+                          title={
+                            emp.attendanceRecord.checkedInRegion
+                              ? `Checked in at ${emp.attendanceRecord.checkedInRegion}`
+                              : 'Checked in at another region'
+                          }
+                        >
+                          Region Change
                         </Badge>
                       )}
                     </div>
@@ -219,7 +232,17 @@ export function EmployeeTable({
                     </div>
                   </TableCell>
                   {showRegionColumn && (
-                    <TableCell className="text-muted-foreground">{emp.cluster}</TableCell>
+                    <TableCell className="text-muted-foreground">
+                      <div className="flex flex-col">
+                        <span>{emp.cluster}</span>
+                        {emp.attendanceRecord?.regionChange &&
+                          emp.attendanceRecord.checkedInRegion && (
+                            <span className="text-[11px] text-status-warning-foreground">
+                              Checked in: {emp.attendanceRecord.checkedInRegion}
+                            </span>
+                          )}
+                      </div>
+                    </TableCell>
                   )}
                   <TableCell>
                     <Badge variant={eligible ? 'success' : 'destructive-subtle'}>
@@ -256,6 +279,9 @@ export function EmployeeTable({
                             hour: '2-digit',
                             minute: '2-digit',
                           })}
+                          {emp.attendanceRecord.regionChange &&
+                            emp.attendanceRecord.checkedInRegion &&
+                            ` • ${emp.attendanceRecord.checkedInRegion}`}
                         </span>
                       </div>
                     ) : (

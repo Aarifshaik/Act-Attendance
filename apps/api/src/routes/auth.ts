@@ -5,8 +5,8 @@ import rateLimit from 'express-rate-limit';
 import { loginSchema } from '@markme/shared';
 import type { AppEnv } from '../config/env.js';
 import type { AppDatabase } from '../db/index.js';
-import { toAuthUser } from '../db/mappers.js';
 import { refreshTokens, users } from '../db/schema.js';
+import { buildAuthUser } from '../services/userRegions.js';
 import {
   generateRefreshToken,
   hashRefreshToken,
@@ -93,7 +93,7 @@ export function createAuthRouter(
       throw new UnauthorizedError('User account is inactive', 'ACCOUNT_INACTIVE');
     }
 
-    const authUser = toAuthUser(userRow);
+    const authUser = buildAuthUser(db, userRow);
     const accessToken = signAccessToken(authUser, config.jwtAccessSecret);
     const rawRefreshToken = generateRefreshToken();
     const tokenHash = hashRefreshToken(rawRefreshToken);
@@ -203,7 +203,7 @@ export function createAuthRouter(
 
       return {
         status: 'ok' as const,
-        user: toAuthUser(userRow),
+        user: buildAuthUser(tx, userRow),
         nextRawToken,
       };
     });

@@ -68,7 +68,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppInst
 
   app.use('/api/health', createHealthRouter(io));
   app.use('/api/auth', createAuthRouter(db, config, requireAuth, enableRateLimit));
-  app.use('/api/users', createUsersRouter(db, requireAuth, requireAdmin));
+  app.use('/api/users', createUsersRouter(db, requireAuth, requireAdmin, emitters));
   app.use('/api/regions', createRegionsRouter(db, requireAuth, requireAdmin, emitters));
   app.use('/api/employees', createEmployeesRouter(db, requireAuth, requireAdmin, emitters));
   app.use('/api/attendance', createAttendanceRouter(db, requireAuth, emitters));

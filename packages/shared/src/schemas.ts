@@ -17,8 +17,17 @@ export const createUserSchema = z.object({
   password: z.string().min(6, 'Password must be at least 6 characters').max(128),
   displayName: z.string().trim().min(1, 'Display name is required').max(100),
   role: z.enum(['admin', 'kiosk']),
-  assignedCluster: z.string().trim().min(1).max(100).nullable().optional(),
+  /** Regions a kiosk user may access. Required (at least one) for kiosk users; ignored for admins. */
+  regionIds: z.array(z.number().int().positive()).max(500).optional().default([]),
   isActive: z.boolean().optional().default(true),
+}).superRefine((data, ctx) => {
+  if (data.role === 'kiosk' && data.regionIds.length === 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Select at least one region for a kiosk user',
+      path: ['regionIds'],
+    });
+  }
 });
 
 export type CreateUserInput = z.infer<typeof createUserSchema>;
@@ -27,7 +36,7 @@ export const updateUserSchema = z.object({
   displayName: z.string().trim().min(1).max(100).optional(),
   password: z.string().min(6, 'Password must be at least 6 characters').max(128).optional(),
   role: z.enum(['admin', 'kiosk']).optional(),
-  assignedCluster: z.string().trim().min(1).max(100).nullable().optional(),
+  regionIds: z.array(z.number().int().positive()).max(500).optional(),
   isActive: z.boolean().optional(),
 });
 
@@ -99,6 +108,8 @@ export const saveAttendanceSchema = z
     others: z.array(otherPersonSchema).max(20).optional().default([]),
     expectedVersion: z.number().int().min(0).nullable().optional(),
     forceOverwrite: z.boolean().optional().default(false),
+    /** Kiosk region at which a REGION_CHANGE check-in happens (required only when the kiosk has several regions). */
+    checkedInRegion: z.string().trim().min(1).max(80).optional(),
   })
   .superRefine((data, ctx) => {
     if (data.kid1 && !data.kidNames?.kid1?.trim()) {
@@ -122,15 +133,7 @@ export const saveAttendanceSchema = z
         path: ['kidNames', 'kid3'],
       });
     }
-    const anyBase = data.employee || data.spouse || data.kid1 || data.kid2 || data.kid3;
-    const validOthers = (data.others || []).filter((o) => o.name.trim().length > 0);
-    if (!anyBase && validOthers.length === 0) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'At least one family member or other attendee must be marked present',
-        path: ['employee'],
-      });
-    }
+    // An empty selection is allowed: it resets (removes) the attendance record.
   });
 
 export type SaveAttendanceInput = z.infer<typeof saveAttendanceSchema>;

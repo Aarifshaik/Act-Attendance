@@ -3,10 +3,11 @@ import { Router, type RequestHandler } from 'express';
 import { regionSchema, updateRegionSchema } from '@markme/shared';
 import type { AppDatabase } from '../db/index.js';
 import { toRegionRecord } from '../db/mappers.js';
-import { appMeta, employees, regions, users } from '../db/schema.js';
+import { appMeta, attendance, employees, regions } from '../db/schema.js';
 import type { RealtimeEmitters } from '../realtime/socket.js';
 import { recordAuditLog } from '../services/audit.js';
 import { listRegions } from '../services/employeesQuery.js';
+import { isAdmin } from '../services/regionAccess.js';
 import { ConflictError, NotFoundError } from '../utils/errors.js';
 import { parsePositiveIntId } from '../utils/http.js';
 
@@ -18,8 +19,9 @@ export function createRegionsRouter(
 ): Router {
   const router = Router();
 
-  router.get('/', requireAuth, (_req, res) => {
-    res.json({ regions: listRegions(db) });
+  router.get('/', requireAuth, (req, res) => {
+    const user = req.user!;
+    res.json({ regions: listRegions(db, isAdmin(user) ? undefined : user.assignedRegions) });
   });
 
   router.post('/', requireAuth, requireAdmin, (req, res) => {
@@ -105,9 +107,10 @@ export function createRegionsRouter(
           .run();
         affectedEmployees = empResult.changes > 0;
 
-        tx.update(users)
-          .set({ assignedCluster: input.name, updatedAt: now })
-          .where(eq(users.assignedCluster, existing.name))
+        // Region-change check-ins reference the region by name.
+        tx.update(attendance)
+          .set({ checkedInRegion: input.name })
+          .where(eq(attendance.checkedInRegion, existing.name))
           .run();
 
         if (affectedEmployees) {
@@ -137,6 +140,9 @@ export function createRegionsRouter(
       return { updated: toRegionRecord(row), renamedEmployees: affectedEmployees };
     });
 
+    // Region names changed (or visibility toggled): rebuild every socket's rooms first so the
+    // per-socket region lists below are computed from fresh assignments.
+    emitters.refreshAccess();
     emitters.regionsUpdated({ regions: listRegions(db) });
     if (renamedEmployees) {
       emitters.rosterReloaded({ reason: 'import', syncedAt: now });
@@ -154,11 +160,7 @@ export function createRegionsRouter(
         throw new NotFoundError('Region not found', 'REGION_NOT_FOUND');
       }
 
-      tx.update(users)
-        .set({ assignedCluster: null, updatedAt: now })
-        .where(eq(users.assignedCluster, existing.name))
-        .run();
-
+      // user_regions rows are removed by ON DELETE CASCADE.
       tx.delete(regions).where(eq(regions.id, id)).run();
 
       recordAuditLog(tx, {
@@ -170,6 +172,7 @@ export function createRegionsRouter(
       });
     });
 
+    emitters.refreshAccess();
     emitters.regionsUpdated({ regions: listRegions(db) });
     res.json({ ok: true });
   });

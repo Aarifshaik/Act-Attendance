@@ -5,7 +5,13 @@ import { createUserSchema, updateUserSchema } from '@markme/shared';
 import type { AppDatabase } from '../db/index.js';
 import { toUserRecord } from '../db/mappers.js';
 import { refreshTokens, users } from '../db/schema.js';
+import type { RealtimeEmitters } from '../realtime/socket.js';
 import { recordAuditLog } from '../services/audit.js';
+import {
+  getAssignedRegions,
+  getAssignedRegionsByUser,
+  replaceUserRegions,
+} from '../services/userRegions.js';
 import { BadRequestError, ConflictError, NotFoundError } from '../utils/errors.js';
 import { parsePositiveIntId } from '../utils/http.js';
 
@@ -18,17 +24,32 @@ function countActiveAdmins(db: AppDatabase): number {
   return Number(result?.count ?? 0);
 }
 
+function assignRegionsOrThrow(db: AppDatabase, userId: number, regionIds: number[]): void {
+  const outcome = replaceUserRegions(db, userId, regionIds);
+  if (!outcome.ok) {
+    throw new BadRequestError(
+      `Unknown region id(s): ${outcome.missingIds.join(', ')}`,
+      'REGION_NOT_FOUND'
+    );
+  }
+}
+
 export function createUsersRouter(
   db: AppDatabase,
   requireAuth: RequestHandler,
-  requireAdmin: RequestHandler
+  requireAdmin: RequestHandler,
+  emitters: RealtimeEmitters
 ): Router {
   const router = Router();
   router.use(requireAuth, requireAdmin);
 
   router.get('/', (_req, res) => {
     const rows = db.select().from(users).orderBy(asc(users.id)).all();
-    res.json({ users: rows.map(toUserRecord) });
+    const regionsByUser = getAssignedRegionsByUser(
+      db,
+      rows.map((r) => r.id)
+    );
+    res.json({ users: rows.map((row) => toUserRecord(row, regionsByUser.get(row.id) ?? [])) });
   });
 
   router.post('/', async (req, res) => {
@@ -55,13 +76,18 @@ export function createUsersRouter(
           passwordHash,
           displayName: input.displayName,
           role: input.role,
-          assignedCluster: input.assignedCluster ?? null,
           isActive: input.isActive ? 1 : 0,
           createdAt: now,
           updatedAt: now,
         })
         .returning()
         .all()[0];
+
+      // Admins implicitly access every region; only kiosk users carry explicit assignments.
+      if (inserted.role === 'kiosk') {
+        assignRegionsOrThrow(tx, inserted.id, input.regionIds);
+      }
+      const assigned = getAssignedRegions(tx, inserted.id);
 
       recordAuditLog(tx, {
         action: 'USER_CREATED',
@@ -71,12 +97,12 @@ export function createUsersRouter(
           targetUserId: inserted.id,
           targetUsername: inserted.username,
           role: inserted.role,
-          assignedCluster: inserted.assignedCluster,
+          assignedRegions: assigned.map((r) => r.name),
         },
         createdAt: now,
       });
 
-      return toUserRecord(inserted);
+      return toUserRecord(inserted, assigned);
     });
 
     res.status(201).json({ user: created });
@@ -114,15 +140,28 @@ export function createUsersRouter(
         }
       }
 
+      // A kiosk user must always end up with at least one region.
+      if (nextRole === 'kiosk') {
+        const effectiveRegionCount =
+          input.regionIds !== undefined
+            ? new Set(input.regionIds).size
+            : existing.role === 'kiosk'
+              ? getAssignedRegions(tx, id).length
+              : 0;
+        if (effectiveRegionCount === 0) {
+          throw new BadRequestError(
+            'Select at least one region for a kiosk user',
+            'REGIONS_REQUIRED'
+          );
+        }
+      }
+
       const updateValues: Partial<typeof users.$inferInsert> = {
         updatedAt: now,
       };
       if (input.displayName !== undefined) updateValues.displayName = input.displayName;
       if (passwordHash !== undefined) updateValues.passwordHash = passwordHash;
       if (input.role !== undefined) updateValues.role = input.role;
-      if (input.assignedCluster !== undefined) {
-        updateValues.assignedCluster = input.assignedCluster;
-      }
       if (input.isActive !== undefined) updateValues.isActive = nextIsActive;
 
       const row = tx
@@ -131,6 +170,13 @@ export function createUsersRouter(
         .where(eq(users.id, id))
         .returning()
         .all()[0];
+
+      if (nextRole === 'admin') {
+        replaceUserRegions(tx, id, []);
+      } else if (input.regionIds !== undefined) {
+        assignRegionsOrThrow(tx, id, input.regionIds);
+      }
+      const assigned = getAssignedRegions(tx, id);
 
       const shouldRevokeTokens =
         input.isActive === false ||
@@ -153,15 +199,17 @@ export function createUsersRouter(
           targetUsername: row.username,
           role: row.role,
           isActive: row.isActive === 1,
-          assignedCluster: row.assignedCluster,
+          assignedRegions: assigned.map((r) => r.name),
           passwordChanged: Boolean(passwordHash),
         },
         createdAt: now,
       });
 
-      return toUserRecord(row);
+      return toUserRecord(row, assigned);
     });
 
+    // Rebuild the user's live socket rooms (or drop the sockets when deactivated).
+    emitters.refreshAccess([id]);
     res.json({ user: updated });
   });
 
@@ -200,6 +248,7 @@ export function createUsersRouter(
       });
     });
 
+    emitters.refreshAccess([id]);
     res.json({ ok: true });
   });
 

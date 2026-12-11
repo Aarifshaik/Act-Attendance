@@ -305,10 +305,6 @@ export function createDataRouter(
       }
       if (effective.kioskUsersAndRegions) {
         tx.delete(users).where(eq(users.role, 'kiosk')).run();
-        tx.update(users)
-          .set({ assignedCluster: null, updatedAt: now })
-          .where(eq(users.role, 'admin'))
-          .run();
         tx.delete(regions).run();
       }
 
@@ -324,7 +320,6 @@ export function createDataRouter(
             passwordHash: reseedPasswordHash!,
             displayName: config.adminDisplayName,
             role: 'admin',
-            assignedCluster: null,
             isActive: 1,
             createdAt: now,
             updatedAt: now,
@@ -357,6 +352,10 @@ export function createDataRouter(
 
     if (effective.kioskUsersAndRegions || effective.everything) {
       emitters.regionsUpdated({ regions: [] });
+    }
+    if (effective.kioskUsersAndRegions || effective.everything) {
+      // Kiosk users (and for a full reset, the admin) were deleted: drop their sockets.
+      emitters.refreshAccess();
     }
     if (effective.attendance || effective.employees || effective.everything) {
       emitters.rosterReloaded({ reason: 'reset', syncedAt: now });

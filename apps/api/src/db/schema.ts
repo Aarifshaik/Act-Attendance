@@ -1,4 +1,4 @@
-import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 export const users = sqliteTable('users', {
   id: integer('id').primaryKey({ autoIncrement: true }),
@@ -6,7 +6,6 @@ export const users = sqliteTable('users', {
   passwordHash: text('password_hash').notNull(),
   displayName: text('display_name').notNull(),
   role: text('role', { enum: ['admin', 'kiosk'] }).notNull(),
-  assignedCluster: text('assigned_cluster'),
   isActive: integer('is_active').notNull().default(1),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
@@ -33,6 +32,22 @@ export const regions = sqliteTable('regions', {
   isActive: integer('is_active').notNull().default(1),
   createdAt: text('created_at').notNull(),
 });
+
+export const userRegions = sqliteTable(
+  'user_regions',
+  {
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    regionId: integer('region_id')
+      .notNull()
+      .references(() => regions.id, { onDelete: 'cascade' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.regionId] }),
+    index('idx_user_regions_region_id').on(table.regionId),
+  ]
+);
 
 export const employees = sqliteTable(
   'employees',
@@ -71,8 +86,13 @@ export const attendance = sqliteTable(
     markedByName: text('marked_by_name').notNull(),
     markedAt: text('marked_at').notNull(),
     version: integer('version').notNull().default(1),
+    regionChange: integer('region_change').notNull().default(0),
+    checkedInRegion: text('checked_in_region'),
   },
-  (table) => [index('idx_attendance_marked_at').on(table.markedAt)]
+  (table) => [
+    index('idx_attendance_marked_at').on(table.markedAt),
+    index('idx_attendance_checked_in_region').on(table.checkedInRegion),
+  ]
 );
 
 export const auditLogs = sqliteTable(
@@ -97,6 +117,7 @@ export const appMeta = sqliteTable('app_meta', {
 export type UserRow = typeof users.$inferSelect;
 export type RefreshTokenRow = typeof refreshTokens.$inferSelect;
 export type RegionRow = typeof regions.$inferSelect;
+export type UserRegionRow = typeof userRegions.$inferSelect;
 export type EmployeeRow = typeof employees.$inferSelect;
 export type AttendanceRow = typeof attendance.$inferSelect;
 export type AuditLogRow = typeof auditLogs.$inferSelect;

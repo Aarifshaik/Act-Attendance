@@ -5,11 +5,11 @@ export function AppFooter() {
     <footer className="border-t border-border bg-card/60">
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3.5 text-xs text-muted-foreground sm:px-6">
         <span>
-          Designed &amp; created by{' '}
-          <span className="font-medium text-foreground">Aarif Shaik</span>
+          Designed &amp; Created by{' '}
+          <span className="font-medium text-foreground">Rafeeq Mohammad</span>
         </span>
         <div className="flex flex-wrap items-center gap-4">
-          <a
+          {/* <a
             href="https://github.com/Aarifshaik"
             target="_blank"
             rel="noopener noreferrer"
@@ -24,7 +24,11 @@ export function AppFooter() {
           >
             <Mail className="size-3.5" aria-hidden="true" />
             <span>skaarif.10@gmail.com</span>
-          </a>
+          </a> */}
+          <span>
+            Powered by{' '}
+            <span className="font-medium text-foreground">ACT</span>
+          </span>
         </div>
       </div>
     </footer>

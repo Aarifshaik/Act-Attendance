@@ -14,7 +14,7 @@ vi.mock('@/contexts/AuthContext', () => ({
       username: 'desk.vja',
       displayName: 'Vijayawada Operator',
       role: 'kiosk',
-      assignedCluster: 'Vijayawada',
+      assignedRegions: ['Vijayawada'],
     },
     accessToken: 'test-token',
     isBooting: false,
@@ -53,9 +53,13 @@ const baseEmployee: EmployeeWithAttendance = {
 function ModalHarness({
   employee,
   onSaved,
+  onDeleted,
+  checkedInRegion,
 }: {
   employee: EmployeeWithAttendance;
   onSaved: (emp: EmployeeWithAttendance) => void;
+  onDeleted?: (empId: string) => void;
+  checkedInRegion?: string | null;
 }) {
   const [open, setOpen] = React.useState(true);
   return (
@@ -65,6 +69,8 @@ function ModalHarness({
         open={open}
         onOpenChange={setOpen}
         onSaved={onSaved}
+        onDeleted={onDeleted}
+        checkedInRegion={checkedInRegion}
       />
     </MotionConfig>
   );
@@ -103,6 +109,8 @@ describe('AttendanceModal', () => {
         markedByName: 'Vijayawada Operator',
         markedAt: '2026-12-09T10:00:00.000Z',
         version: 1,
+        regionChange: false,
+        checkedInRegion: null,
       },
     };
 
@@ -112,6 +120,9 @@ describe('AttendanceModal', () => {
         tokens: { type: 'issue', count: 6 },
         badges: { type: 'issue', count: 2 },
       },
+      reset: false,
+      deleted: false,
+      visible: true,
     });
 
     render(<ModalHarness employee={twoKidsEmployee} onSaved={onSaved} />);
@@ -206,6 +217,8 @@ describe('AttendanceModal', () => {
         markedByName: 'Vijayawada Operator',
         markedAt: '2026-12-09T09:50:00.000Z',
         version: 1,
+        regionChange: false,
+        checkedInRegion: null,
       },
     };
 
@@ -269,6 +282,8 @@ describe('AttendanceModal', () => {
         markedByName: 'Vijayawada Operator',
         markedAt: '2026-12-10T10:00:00.000Z',
         version: 1,
+        regionChange: false,
+        checkedInRegion: null,
       },
     };
     vi.mocked(attendanceApi.save).mockResolvedValueOnce({
@@ -277,6 +292,9 @@ describe('AttendanceModal', () => {
         tokens: { type: 'issue', count: 2 },
         badges: { type: 'nochange', count: 0 },
       },
+      reset: false,
+      deleted: false,
+      visible: true,
     });
 
     render(<ModalHarness employee={zeroEligibleWithKidsMeta} onSaved={vi.fn()} />);
@@ -372,6 +390,8 @@ describe('AttendanceModal', () => {
         markedByName: 'Vijayawada Operator',
         markedAt: '2026-12-09T09:50:00.000Z',
         version: 1,
+        regionChange: false,
+        checkedInRegion: null,
       },
     };
 
@@ -399,6 +419,8 @@ describe('AttendanceModal', () => {
         markedByName: 'Other Desk',
         markedAt: '2026-12-09T09:59:00.000Z',
         version: 2,
+        regionChange: false,
+        checkedInRegion: null,
       },
     };
 
@@ -416,6 +438,8 @@ describe('AttendanceModal', () => {
         markedByName: 'Vijayawada Operator',
         markedAt: '2026-12-09T10:01:00.000Z',
         version: 3,
+        regionChange: false,
+        checkedInRegion: null,
       },
     };
 
@@ -433,6 +457,9 @@ describe('AttendanceModal', () => {
           tokens: { type: 'issue', count: 1 },
           badges: { type: 'nochange', count: 0 },
         },
+        reset: false,
+        deleted: false,
+        visible: true,
       });
 
     render(<ModalHarness employee={baseEmployee} onSaved={onSaved} />);
@@ -483,5 +510,134 @@ describe('AttendanceModal', () => {
     expect(spouseSwitch).toHaveAttribute('data-state', 'checked');
     expect(kid1Switch).toHaveAttribute('data-state', 'checked');
     expect(kid2Switch).toHaveAttribute('data-state', 'unchecked');
+  });
+
+  it('allows clearing all attendees to reset regular attendance and auto-delete walk-in', async () => {
+    const user = userEvent.setup();
+    const onSaved = vi.fn();
+    const onDeleted = vi.fn();
+
+    const markedWalkIn: EmployeeWithAttendance = {
+      ...baseEmployee,
+      empId: 'W-900',
+      name: 'Walk In Reset',
+      cluster: 'Vijayawada',
+      eligibility: 'Not Eligible',
+      eligibleChildrenCount: 0,
+      expectedCount: 0,
+      kids: [],
+      isWalkIn: true,
+      attendanceRecord: {
+        employee: true,
+        spouse: false,
+        kid1: false,
+        kid2: false,
+        kid3: false,
+        kidNames: {},
+        others: [],
+        markedBy: 'desk.vja',
+        markedByName: 'Vijayawada Operator',
+        markedAt: '2026-12-10T09:00:00.000Z',
+        version: 1,
+        regionChange: false,
+        checkedInRegion: null,
+      },
+    };
+
+    vi.mocked(attendanceApi.save).mockResolvedValueOnce({
+      employee: markedWalkIn,
+      tokenBadgeDelta: {
+        tokens: { type: 'collect', count: 1 },
+        badges: { type: 'nochange', count: 0 },
+      },
+      reset: true,
+      deleted: true,
+      visible: false,
+    });
+
+    render(
+      <ModalHarness employee={markedWalkIn} onSaved={onSaved} onDeleted={onDeleted} />
+    );
+
+    await user.click(screen.getByRole('button', { name: /clear all attendees/i }));
+    expect(screen.getByText('Walk-In Will Be Removed')).toBeInTheDocument();
+
+    const resetBtn = screen.getByRole('button', { name: /reset & delete walk-in/i });
+    await user.click(resetBtn);
+
+    await waitFor(() => {
+      expect(attendanceApi.save).toHaveBeenCalledWith(
+        'W-900',
+        expect.objectContaining({
+          employee: false,
+          spouse: false,
+          kid1: false,
+          kid2: false,
+          kid3: false,
+          others: [],
+        })
+      );
+    });
+
+    expect(onDeleted).toHaveBeenCalledWith('W-900');
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(await screen.findByText('Walk-In Removed')).toBeInTheDocument();
+  });
+
+  it('displays Region Change badge and passes checkedInRegion on save', async () => {
+    const user = userEvent.setup();
+    const onSaved = vi.fn();
+
+    const regionChangeSaved: EmployeeWithAttendance = {
+      ...baseEmployee,
+      attendanceRecord: {
+        employee: true,
+        spouse: false,
+        kid1: false,
+        kid2: false,
+        kid3: false,
+        kidNames: {},
+        others: [],
+        markedBy: 'desk.vja',
+        markedByName: 'Vijayawada Operator',
+        markedAt: '2026-12-10T09:00:00.000Z',
+        version: 1,
+        regionChange: true,
+        checkedInRegion: 'Vijayawada',
+      },
+    };
+
+    vi.mocked(attendanceApi.save).mockResolvedValueOnce({
+      employee: regionChangeSaved,
+      tokenBadgeDelta: {
+        tokens: { type: 'issue', count: 1 },
+        badges: { type: 'nochange', count: 0 },
+      },
+      reset: false,
+      deleted: false,
+      visible: true,
+    });
+
+    render(
+      <ModalHarness
+        employee={baseEmployee}
+        checkedInRegion="Vijayawada"
+        onSaved={onSaved}
+      />
+    );
+
+    expect(screen.getByText(/Region Change • Vijayawada/)).toBeInTheDocument();
+    await user.click(screen.getByRole('switch', { name: 'Employee present' }));
+    await user.click(screen.getByRole('button', { name: /save attendance/i }));
+
+    await waitFor(() => {
+      expect(attendanceApi.save).toHaveBeenCalledWith(
+        '18682',
+        expect.objectContaining({
+          employee: true,
+          checkedInRegion: 'Vijayawada',
+        })
+      );
+    });
   });
 });

@@ -24,7 +24,7 @@ vi.mock('@/contexts/AuthContext', () => ({
       username: 'admin',
       displayName: 'Event Admin',
       role: 'admin',
-      assignedCluster: null,
+      assignedRegions: [],
     },
     accessToken: 'test-token',
     isBooting: false,

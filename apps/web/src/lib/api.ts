@@ -3,6 +3,7 @@ import type {
   AuthUser,
   CreateUserInput,
   CreateWalkInInput,
+  EmployeeAccess,
   EmployeeWithAttendance,
   ImportCommitInput,
   ImportPreviewResponse,
@@ -280,6 +281,8 @@ export const regionsApi = {
 export interface EmployeesListResponse {
   employees: EmployeeWithAttendance[];
   regions: RegionRecord[];
+  /** Ids of every employee visible to the current user. */
+  employeeIds: string[];
   syncedAt: string;
 }
 
@@ -289,7 +292,7 @@ export const employeesApi = {
     return apiRequest<EmployeesListResponse>(`/api/employees${query}`);
   },
   lookup: (empId: string) =>
-    apiRequest<{ employee: EmployeeWithAttendance | null }>(
+    apiRequest<{ employee: EmployeeWithAttendance | null; access: EmployeeAccess | null }>(
       `/api/employees/lookup/${encodeURIComponent(empId.trim())}`
     ),
   createWalkIn: (input: CreateWalkInInput) =>
@@ -311,6 +314,12 @@ export const employeesApi = {
 export interface SaveAttendanceResponse {
   employee: EmployeeWithAttendance;
   tokenBadgeDelta: TokenBadgeDelta;
+  /** True when nobody was selected and the attendance record was removed. */
+  reset: boolean;
+  /** True when the employee record itself was removed (reset of a walk-in). */
+  deleted: boolean;
+  /** Whether the row should remain in the current user's roster after this change. */
+  visible: boolean;
 }
 
 export interface VersionConflictPayload {
@@ -330,6 +339,7 @@ export const attendanceApi = {
 export interface SyncResponse {
   employees: EmployeeWithAttendance[];
   regions: RegionRecord[];
+  employeeIds: string[];
   fullReloadRequired: boolean;
   syncedAt: string;
 }

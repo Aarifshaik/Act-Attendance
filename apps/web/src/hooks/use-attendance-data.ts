@@ -9,14 +9,6 @@ import {
 } from '@/lib/socket';
 import { useAuth } from '@/contexts/AuthContext';
 
-export interface UseAttendanceDataOptions {
-  /**
-   * When null/undefined, loads and subscribes to all regions.
-   * When set to a region name, scopes initial load, sync, and socket subscription to that region.
-   */
-  scopeCluster?: string | null;
-}
-
 export interface UseAttendanceDataResult {
   employees: EmployeeWithAttendance[];
   regions: RegionRecord[];
@@ -31,6 +23,9 @@ export interface UseAttendanceDataResult {
   upsertEmployeeLocally: (employee: EmployeeWithAttendance, highlight?: boolean) => void;
   removeEmployeeLocally: (empId: string) => void;
 }
+
+/** While the socket is not live, fall back to polling the delta endpoint at this interval. */
+const OFFLINE_POLL_INTERVAL_MS = 45_000;
 
 function mergeEmployees(
   current: EmployeeWithAttendance[],
@@ -47,11 +42,14 @@ function mergeEmployees(
   return Array.from(map.values());
 }
 
-export function useAttendanceData(
-  options: UseAttendanceDataOptions = {}
-): UseAttendanceDataResult {
-  const { scopeCluster = null } = options;
+/**
+ * Loads the roster visible to the signed-in user (the server decides which regions that is) and keeps
+ * it live over Socket.IO. Admins receive everything; kiosk users only their assigned regions.
+ */
+export function useAttendanceData(): UseAttendanceDataResult {
   const { accessToken } = useAuth();
+  // The socket only needs to be rebuilt on login/logout; rotated tokens are read at connect time.
+  const isAuthed = Boolean(accessToken);
 
   const [employees, setEmployees] = React.useState<EmployeeWithAttendance[]>([]);
   const [regions, setRegions] = React.useState<RegionRecord[]>([]);
@@ -65,7 +63,6 @@ export function useAttendanceData(
   );
 
   const lastSyncedAtRef = React.useRef<string | null>(null);
-  const scopeClusterRef = React.useRef<string | null>(scopeCluster);
   const socketRef = React.useRef<MarkMeSocket | null>(null);
   const hasConnectedOnceRef = React.useRef<boolean>(false);
   const flashTimersRef = React.useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
@@ -73,10 +70,6 @@ export function useAttendanceData(
   React.useEffect(() => {
     lastSyncedAtRef.current = lastSyncedAt;
   }, [lastSyncedAt]);
-
-  React.useEffect(() => {
-    scopeClusterRef.current = scopeCluster;
-  }, [scopeCluster]);
 
   const markRecentlyUpdated = React.useCallback((empId: string) => {
     const existingTimer = flashTimersRef.current.get(empId);
@@ -114,11 +107,10 @@ export function useAttendanceData(
   }, []);
 
   const reloadAll = React.useCallback(async () => {
-    const activeScope = scopeClusterRef.current;
     setError(null);
     setIsSyncing(true);
     try {
-      const res = await employeesApi.list(activeScope);
+      const res = await employeesApi.list();
       setEmployees(res.employees);
       setRegions(res.regions);
       setLastSyncedAt(res.syncedAt);
@@ -133,49 +125,48 @@ export function useAttendanceData(
     }
   }, []);
 
-  const syncNow = React.useCallback(async () => {
-    const activeScope = scopeClusterRef.current;
-    setIsSyncing(true);
-    try {
-      const res = await syncApi.sync(lastSyncedAtRef.current, activeScope);
-      if (res.fullReloadRequired) {
-        const full = await employeesApi.list(activeScope);
-        setEmployees(full.employees);
-        setRegions(full.regions);
-        setLastSyncedAt(full.syncedAt);
-        lastSyncedAtRef.current = full.syncedAt;
-      } else {
-        if (res.employees.length > 0) {
-          setEmployees((prev) => mergeEmployees(prev, res.employees));
+  const runSync = React.useCallback(
+    async (silent: boolean) => {
+      setIsSyncing(true);
+      try {
+        const res = await syncApi.sync(lastSyncedAtRef.current);
+        if (res.fullReloadRequired) {
+          setEmployees(res.employees);
+          setRegions(res.regions);
+        } else {
+          const visibleIds = new Set(res.employeeIds);
+          setEmployees((prev) => {
+            const merged = mergeEmployees(prev, res.employees);
+            // Deltas carry only changed rows, so drop rows that were deleted, moved to another
+            // region, or reset out of this user's scope while we were not listening.
+            return merged.filter((emp) => visibleIds.has(emp.empId));
+          });
           for (const emp of res.employees) {
             markRecentlyUpdated(emp.empId);
           }
-        }
-        if (res.regions.length > 0) {
           setRegions(res.regions);
         }
         setLastSyncedAt(res.syncedAt);
         lastSyncedAtRef.current = res.syncedAt;
+        setError(null);
+      } catch (err) {
+        if (!silent) {
+          const msg = err instanceof Error ? err.message : 'Sync failed';
+          setError(msg);
+          toast.error('Sync failed', { description: msg });
+        }
+      } finally {
+        setIsSyncing(false);
       }
-      setError(null);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Sync failed';
-      setError(msg);
-      toast.error('Sync failed', { description: msg });
-    } finally {
-      setIsSyncing(false);
-    }
-  }, [markRecentlyUpdated]);
+    },
+    [markRecentlyUpdated]
+  );
+
+  const syncNow = React.useCallback(() => runSync(false), [runSync]);
+  const silentSync = React.useCallback(() => runSync(true), [runSync]);
 
   const upsertEmployeeLocally = React.useCallback(
     (employee: EmployeeWithAttendance, highlight = true) => {
-      const activeScope = scopeClusterRef.current;
-      if (
-        activeScope &&
-        employee.cluster.trim().toLowerCase() !== activeScope.trim().toLowerCase()
-      ) {
-        return;
-      }
       setEmployees((prev) => mergeEmployees(prev, [employee]));
       if (highlight) {
         markRecentlyUpdated(employee.empId);
@@ -188,14 +179,14 @@ export function useAttendanceData(
     setEmployees((prev) => prev.filter((emp) => emp.empId !== empId));
   }, []);
 
-  // Load whenever scopeCluster changes
+  // Initial load
   React.useEffect(() => {
     let cancelled = false;
     setIsLoading(true);
     setError(null);
 
     employeesApi
-      .list(scopeCluster)
+      .list()
       .then((res) => {
         if (cancelled) return;
         setEmployees(res.employees);
@@ -215,48 +206,48 @@ export function useAttendanceData(
     return () => {
       cancelled = true;
     };
-  }, [scopeCluster]);
+  }, []);
 
-  // Socket.IO connection lifecycle (only depends on accessToken + stable callbacks)
+  // Socket.IO connection lifecycle: one socket per login session.
   React.useEffect(() => {
-    if (!accessToken) {
+    if (!isAuthed) {
       setSocketStatus('offline');
       return;
     }
 
     hasConnectedOnceRef.current = false;
-    const socket = createMarkMeSocket(accessToken);
+    const socket = createMarkMeSocket(getAccessToken);
     socketRef.current = socket;
-
-    const emitSubscription = () => {
-      const cluster = scopeClusterRef.current;
-      if (cluster) {
-        socket.emit('subscribe:region', cluster);
-      } else {
-        socket.emit('subscribe:all');
-      }
-    };
 
     let refreshingSocketAuth = false;
 
     const handleConnect = () => {
       setSocketStatus('live');
-      emitSubscription();
 
+      // Anything that happened while we were disconnected is fetched via the delta endpoint.
       if (hasConnectedOnceRef.current) {
-        void syncNow();
+        void silentSync();
       } else {
         hasConnectedOnceRef.current = true;
       }
     };
 
-    const handleDisconnect = () => {
+    const handleDisconnect = (reason: string) => {
       setSocketStatus('reconnecting');
+      // "io server disconnect" is not retried automatically by socket.io-client.
+      if (reason === 'io server disconnect') {
+        void refreshAccessToken().then((session) => {
+          if (session?.accessToken) {
+            socket.connect();
+          } else {
+            setSocketStatus('offline');
+          }
+        });
+      }
     };
 
     const handleReconnectAttempt = () => {
       setSocketStatus('reconnecting');
-      socket.auth = { token: getAccessToken() || accessToken };
     };
 
     const handleReconnectFailed = () => {
@@ -265,13 +256,15 @@ export function useAttendanceData(
 
     const handleConnectError = (err: Error) => {
       setSocketStatus((prev) => (prev === 'offline' ? 'offline' : 'reconnecting'));
-      if (err.message.toLowerCase().includes('unauthorized') && !refreshingSocketAuth) {
+      const message = err.message.toLowerCase();
+      if (
+        (message.includes('unauthorized') || message.includes('token required')) &&
+        !refreshingSocketAuth
+      ) {
+        // The next reconnect attempt reads the refreshed token via the auth callback.
         refreshingSocketAuth = true;
-        void refreshAccessToken().then((session) => {
+        void refreshAccessToken().finally(() => {
           refreshingSocketAuth = false;
-          if (session?.accessToken) {
-            socket.auth = { token: session.accessToken };
-          }
         });
       }
     };
@@ -294,6 +287,10 @@ export function useAttendanceData(
       removeEmployeeLocally(payload.empId);
     });
 
+    socket.on('employee:removed', (payload) => {
+      removeEmployeeLocally(payload.empId);
+    });
+
     socket.on('roster:reloaded', (payload) => {
       toast.info(
         payload.reason === 'reset'
@@ -307,6 +304,12 @@ export function useAttendanceData(
       setRegions(payload.regions);
     });
 
+    socket.on('access:changed', () => {
+      // Region assignments changed: refresh the profile (AuthUser) and reload the roster for the new scope.
+      void refreshAccessToken();
+      void reloadAll();
+    });
+
     return () => {
       socket.io.off('reconnect_attempt', handleReconnectAttempt);
       socket.io.off('reconnect_failed', handleReconnectFailed);
@@ -314,19 +317,31 @@ export function useAttendanceData(
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [accessToken, reloadAll, removeEmployeeLocally, syncNow, upsertEmployeeLocally]);
+  }, [isAuthed, reloadAll, removeEmployeeLocally, silentSync, upsertEmployeeLocally]);
 
-  // Switch room subscription dynamically when scopeCluster toggles while socket is connected
+  // Safety nets that do not depend on the socket: catch up when the tab/tablet wakes or the network returns.
   React.useEffect(() => {
-    const socket = socketRef.current;
-    if (socket && socket.connected) {
-      if (scopeCluster) {
-        socket.emit('subscribe:region', scopeCluster);
-      } else {
-        socket.emit('subscribe:all');
-      }
-    }
-  }, [scopeCluster]);
+    if (!isAuthed) return;
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void silentSync();
+    };
+    const onOnline = () => void silentSync();
+
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [isAuthed, silentSync]);
+
+  // While the socket is not live, poll the delta endpoint so desks keep converging.
+  React.useEffect(() => {
+    if (!isAuthed || socketStatus === 'live') return;
+    const id = setInterval(() => void silentSync(), OFFLINE_POLL_INTERVAL_MS);
+    return () => clearInterval(id);
+  }, [isAuthed, socketStatus, silentSync]);
 
   return {
     employees,

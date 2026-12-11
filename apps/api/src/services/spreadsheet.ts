@@ -633,6 +633,8 @@ const ATTENDANCE_EXPORT_HEADERS = [
   'Others',
   'Total Present',
   'Walk-In',
+  'Region Change',
+  'Checked-In Region',
   'Marked By',
   'Marked At',
 ];
@@ -671,6 +673,8 @@ function employeeToExportRow(emp: EmployeeWithAttendance): Array<string | number
     sanitizeSpreadsheetText(othersText),
     countPresentMembers(att),
     emp.isWalkIn ? 'Yes' : 'No',
+    att?.regionChange ? 'Yes' : 'No',
+    sanitizeSpreadsheetText(att?.regionChange ? (att.checkedInRegion ?? '') : ''),
     sanitizeSpreadsheetText(att?.markedByName || att?.markedBy || ''),
     sanitizeSpreadsheetText(att?.markedAt || ''),
   ];
@@ -745,13 +749,39 @@ function buildAttendanceSheet(
   sheetName: string,
   rows: EmployeeWithAttendance[]
 ): WriteSheet<Buffer> {
+  const walkInCol = ATTENDANCE_EXPORT_HEADERS.indexOf('Walk-In');
+  const regionChangeCol = ATTENDANCE_EXPORT_HEADERS.indexOf('Region Change');
+  const checkedInCol = ATTENDANCE_EXPORT_HEADERS.indexOf('Checked-In Region');
+
+  // Highlight Walk-In and Region Change flags so they stand out when scanning the sheet.
+  const styleRow = (cells: Array<string | number>): WriteRow =>
+    cells.map((cell, index) => {
+      if (index === walkInCol && cell === 'Yes') {
+        return { value: cell, fontWeight: 'bold' as const, color: '#92400E', backgroundColor: '#FEF3C7' };
+      }
+      if ((index === regionChangeCol || index === checkedInCol) && (cell === 'Yes' || (index === checkedInCol && cell !== ''))) {
+        return { value: cell, fontWeight: 'bold' as const, color: '#1E40AF', backgroundColor: '#DBEAFE' };
+      }
+      return cell;
+    }) as WriteRow;
+
   const data: WriteRow[] = [
     buildHeaderRow(ATTENDANCE_EXPORT_HEADERS),
-    ...rows.map((emp) => employeeToExportRow(emp)),
+    ...rows.map((emp) => styleRow(employeeToExportRow(emp))),
   ];
 
-  const columns = ATTENDANCE_EXPORT_HEADERS.map((_header, index) => ({
-    width: index === 1 || index === 9 || index === 11 || index === 13 || index === 14 || index === 18 ? 24 : 16,
+  const wideColumns = new Set([
+    'Employee-Name',
+    'Kid 1 Name',
+    'Kid 2 Name',
+    'Kid 3 Name',
+    'Others',
+    'Checked-In Region',
+    'Marked By',
+    'Marked At',
+  ]);
+  const columns = ATTENDANCE_EXPORT_HEADERS.map((header) => ({
+    width: wideColumns.has(header) ? 24 : 16,
   }));
 
   return {
@@ -769,9 +799,13 @@ export async function buildAttendanceExcel(
   const usedSheetNames = new Set<string>();
   const summaryName = makeUniqueSheetName('Summary', usedSheetNames);
   const allSheetName = makeUniqueSheetName('All Attendance', usedSheetNames);
+  const regionChangeSheetName = makeUniqueSheetName('Region Changes', usedSheetNames);
 
   const overall = calculateDetailedStats(employees);
   const clusterStats = calculateClusterStats(employees, regionNames);
+  const walkInCount = employees.filter((e) => e.isWalkIn).length;
+  const regionChangeEmployees = employees.filter((e) => e.attendanceRecord?.regionChange);
+  const regionChangeCount = regionChangeEmployees.length;
 
   const summaryData: WriteRow[] = [
     [
@@ -786,6 +820,8 @@ export async function buildAttendanceExcel(
     ['Total Expected Count', overall.totalExpectedCount],
     ['Total Present Headcount', overall.totalPresentHeadCount],
     ['Total Ineligible Headcount', overall.totalIneligibleHeadCount],
+    ['Walk-In Employees', walkInCount],
+    ['Region Change Check-ins', regionChangeCount],
     [],
     buildHeaderRow(
       [
@@ -817,6 +853,7 @@ export async function buildAttendanceExcel(
       columns: Array.from({ length: 7 }, () => ({ width: 24 })),
     },
     buildAttendanceSheet(allSheetName, employees),
+    buildAttendanceSheet(regionChangeSheetName, regionChangeEmployees),
   ];
 
   const employeesByCluster = new Map<string, EmployeeWithAttendance[]>();

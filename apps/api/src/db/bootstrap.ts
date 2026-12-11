@@ -28,7 +28,6 @@ export async function bootstrapAdmin(
       passwordHash,
       displayName: config.adminDisplayName,
       role: 'admin',
-      assignedCluster: null,
       isActive: 1,
       createdAt: now,
       updatedAt: now,

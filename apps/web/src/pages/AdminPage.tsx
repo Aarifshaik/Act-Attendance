@@ -52,7 +52,8 @@ export function AdminPage() {
     reloadAll,
     syncNow,
     upsertEmployeeLocally,
-  } = useAttendanceData({ scopeCluster: null });
+    removeEmployeeLocally,
+  } = useAttendanceData();
 
   const openAttendanceFor = React.useCallback((emp: EmployeeWithAttendance) => {
     setSelectedEmployee(emp);
@@ -147,6 +148,7 @@ export function AdminPage() {
           if (!nextOpen) setSelectedEmployee(null);
         }}
         onSaved={(updated) => upsertEmployeeLocally(updated, true)}
+        onDeleted={(empId) => removeEmployeeLocally(empId)}
       />
 
       <WalkInModal

@@ -5,12 +5,14 @@ import { z } from 'zod';
 import { toast } from 'sonner';
 import {
   AlertCircle,
+  Check,
   Eye,
   EyeOff,
   Loader2,
   MapPin,
   Pencil,
   Plus,
+  Search,
   Shield,
   Trash2,
   UserPlus,
@@ -80,8 +82,6 @@ interface UsersRegionsTabProps {
   regions: RegionRecord[];
   onRegionsChanged: () => Promise<void>;
 }
-
-const UNSCOPED_VALUE = '__ALL__';
 
 export function UsersRegionsTab({ regions, onRegionsChanged }: UsersRegionsTabProps) {
   const { user: currentUser } = useAuth();
@@ -263,7 +263,7 @@ export function UsersRegionsTab({ regions, onRegionsChanged }: UsersRegionsTabPr
                 <TableRow>
                   <TableHead>User</TableHead>
                   <TableHead>Role</TableHead>
-                  <TableHead>Assigned Region</TableHead>
+                  <TableHead>Assigned Regions</TableHead>
                   <TableHead>Active</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
@@ -301,7 +301,21 @@ export function UsersRegionsTab({ regions, onRegionsChanged }: UsersRegionsTabPr
                           </Badge>
                         </TableCell>
                         <TableCell className="text-sm text-muted-foreground">
-                          {u.assignedCluster || 'All Regions'}
+                          {u.role === 'admin' ? (
+                            <Badge variant="outline" className="text-[11px]">
+                              All Regions
+                            </Badge>
+                          ) : u.assignedRegions.length === 0 ? (
+                            <span className="text-xs text-destructive">None assigned</span>
+                          ) : (
+                            <div className="flex flex-wrap gap-1 max-w-[220px]">
+                              {u.assignedRegions.map((name) => (
+                                <Badge key={name} variant="secondary" className="text-[11px]">
+                                  {name}
+                                </Badge>
+                              ))}
+                            </div>
+                          )}
                         </TableCell>
                         <TableCell>
                           <Switch
@@ -567,15 +581,183 @@ export function UsersRegionsTab({ regions, onRegionsChanged }: UsersRegionsTabPr
   );
 }
 
-const editUserFormSchema = updateUserSchema.extend({
-  displayName: z.string().trim().min(1, 'Display name is required').max(100),
-  password: z
-    .string()
-    .refine((val) => val === '' || val.length >= 6, 'Password must be at least 6 characters')
-    .optional(),
-});
+const editUserFormSchema = updateUserSchema
+  .extend({
+    displayName: z.string().trim().min(1, 'Display name is required').max(100),
+    password: z
+      .string()
+      .refine((val) => val === '' || val.length >= 6, 'Password must be at least 6 characters')
+      .optional(),
+    role: z.enum(['admin', 'kiosk']),
+    regionIds: z.array(z.number().int().positive()).max(500),
+    isActive: z.boolean(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.role === 'kiosk' && data.regionIds.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Select at least one region for a kiosk user',
+        path: ['regionIds'],
+      });
+    }
+  });
 
 type EditUserFormValues = z.infer<typeof editUserFormSchema>;
+
+function RegionMultiSelect({
+  idPrefix,
+  regions,
+  selectedIds,
+  onChange,
+  error,
+}: {
+  idPrefix: string;
+  regions: RegionRecord[];
+  selectedIds: number[];
+  onChange: (nextIds: number[]) => void;
+  error?: string;
+}) {
+  const [filter, setFilter] = React.useState('');
+  const selectedSet = React.useMemo(() => new Set(selectedIds), [selectedIds]);
+
+  const filteredRegions = React.useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    if (!q) return regions;
+    return regions.filter((r) => r.name.toLowerCase().includes(q));
+  }, [regions, filter]);
+
+  const toggleRegion = (id: number) => {
+    if (selectedSet.has(id)) {
+      onChange(selectedIds.filter((item) => item !== id));
+    } else {
+      onChange([...selectedIds, id]);
+    }
+  };
+
+  const selectAll = () => {
+    onChange(regions.map((r) => r.id));
+  };
+
+  const clearAll = () => {
+    onChange([]);
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <Label htmlFor={`${idPrefix}-region-filter`}>
+          Assigned Regions{' '}
+          <span className="text-xs font-normal text-muted-foreground">
+            ({selectedIds.length} selected)
+          </span>
+        </Label>
+        {regions.length > 0 && (
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-6 px-2 text-xs"
+              onClick={selectAll}
+              disabled={selectedIds.length === regions.length}
+            >
+              Select all
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-6 px-2 text-xs"
+              onClick={clearAll}
+              disabled={selectedIds.length === 0}
+            >
+              Clear
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {regions.length === 0 ? (
+        <p className="rounded-lg border border-dashed border-border px-3 py-2.5 text-xs text-muted-foreground">
+          No regions configured yet. Add regions in the Event Regions panel first.
+        </p>
+      ) : (
+        <div
+          className={
+            error
+              ? 'rounded-lg border border-destructive bg-background/60 p-2 flex flex-col gap-1.5'
+              : 'rounded-lg border border-border bg-background/60 p-2 flex flex-col gap-1.5'
+          }
+        >
+          {regions.length > 5 && (
+            <div className="relative">
+              <Search className="size-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Input
+                id={`${idPrefix}-region-filter`}
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Filter regions..."
+                className="h-7 pl-8 text-xs"
+              />
+            </div>
+          )}
+
+          <div
+            role="group"
+            aria-label="Assigned Regions"
+            className="max-h-40 overflow-y-auto flex flex-col gap-1"
+          >
+            {filteredRegions.length === 0 ? (
+              <span className="px-2 py-1.5 text-xs text-muted-foreground">
+                No regions match "{filter}".
+              </span>
+            ) : (
+              filteredRegions.map((region) => {
+                const checked = selectedSet.has(region.id);
+                const checkboxId = `${idPrefix}-region-${region.id}`;
+                return (
+                  <label
+                    key={region.id}
+                    htmlFor={checkboxId}
+                    className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm cursor-pointer hover:bg-muted/70 transition-colors"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <input
+                        id={checkboxId}
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleRegion(region.id)}
+                        className="sr-only"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className={
+                          checked
+                            ? 'size-4 rounded border border-primary bg-primary text-primary-foreground flex items-center justify-center shrink-0'
+                            : 'size-4 rounded border border-input bg-background flex items-center justify-center shrink-0'
+                        }
+                      >
+                        {checked && <Check className="size-3" />}
+                      </span>
+                      <span className="truncate">{region.name}</span>
+                    </span>
+                    {!region.isActive && (
+                      <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                        Inactive
+                      </Badge>
+                    )}
+                  </label>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {error && <p className="text-xs text-destructive">{error}</p>}
+    </div>
+  );
+}
 
 function UserFormDialog({
   open,
@@ -605,7 +787,7 @@ function UserFormDialog({
       password: '',
       displayName: '',
       role: 'kiosk',
-      assignedCluster: null,
+      regionIds: [],
       isActive: true,
     },
   });
@@ -616,10 +798,13 @@ function UserFormDialog({
       displayName: '',
       password: '',
       role: 'kiosk',
-      assignedCluster: null,
+      regionIds: [],
       isActive: true,
     },
   });
+
+  const createRole = createForm.watch('role');
+  const editRole = editForm.watch('role');
 
   React.useEffect(() => {
     if (!open) return;
@@ -631,7 +816,7 @@ function UserFormDialog({
         displayName: editingUser.displayName,
         password: '',
         role: editingUser.role,
-        assignedCluster: editingUser.assignedCluster,
+        regionIds: editingUser.assignedRegionIds,
         isActive: editingUser.isActive,
       });
     } else {
@@ -640,7 +825,7 @@ function UserFormDialog({
         password: '',
         displayName: '',
         role: 'kiosk',
-        assignedCluster: null,
+        regionIds: [],
         isActive: true,
       });
     }
@@ -649,7 +834,10 @@ function UserFormDialog({
   const handleCreateSubmit = async (values: CreateUserOutput) => {
     setSubmitError(null);
     try {
-      const res = await usersApi.create(values);
+      const res = await usersApi.create({
+        ...values,
+        regionIds: values.role === 'kiosk' ? values.regionIds : [],
+      });
       toast.success(`Created user ${res.user.username}`);
       onSaved(res.user);
       onOpenChange(false);
@@ -665,7 +853,7 @@ function UserFormDialog({
       const res = await usersApi.update(editingUser.id, {
         displayName: values.displayName,
         role: values.role,
-        assignedCluster: values.assignedCluster,
+        regionIds: values.role === 'kiosk' ? values.regionIds : [],
         isActive: values.isActive,
         password: values.password ? values.password : undefined,
       });
@@ -686,7 +874,7 @@ function UserFormDialog({
           </DialogTitle>
           <DialogDescription>
             {isEditing
-              ? 'Update operator profile, assigned region, or set a new password.'
+              ? 'Update operator profile, assigned regions, or set a new password.'
               : 'Create a kiosk operator or administrator account.'}
           </DialogDescription>
         </DialogHeader>
@@ -747,60 +935,50 @@ function UserFormDialog({
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="edit-user-role">Role</Label>
-                <Controller
-                  control={editForm.control}
-                  name="role"
-                  render={({ field }) => (
-                    <Select
-                      value={field.value}
-                      onValueChange={field.onChange}
-                      disabled={isEditingSelf}
-                    >
-                      <SelectTrigger id="edit-user-role">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectItem value="kiosk">Kiosk</SelectItem>
-                          <SelectItem value="admin">Admin</SelectItem>
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  )}
-                />
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="edit-user-cluster">Assigned Region</Label>
-                <Controller
-                  control={editForm.control}
-                  name="assignedCluster"
-                  render={({ field }) => (
-                    <Select
-                      value={field.value || UNSCOPED_VALUE}
-                      onValueChange={(v) => field.onChange(v === UNSCOPED_VALUE ? null : v)}
-                    >
-                      <SelectTrigger id="edit-user-cluster">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectItem value={UNSCOPED_VALUE}>All Regions</SelectItem>
-                          {regions.map((r) => (
-                            <SelectItem key={r.id} value={r.name}>
-                              {r.name}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  )}
-                />
-              </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="edit-user-role">Role</Label>
+              <Controller
+                control={editForm.control}
+                name="role"
+                render={({ field }) => (
+                  <Select
+                    value={field.value}
+                    onValueChange={field.onChange}
+                    disabled={isEditingSelf}
+                  >
+                    <SelectTrigger id="edit-user-role">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value="kiosk">Kiosk</SelectItem>
+                        <SelectItem value="admin">Admin</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                )}
+              />
             </div>
+
+            {editRole === 'kiosk' ? (
+              <Controller
+                control={editForm.control}
+                name="regionIds"
+                render={({ field }) => (
+                  <RegionMultiSelect
+                    idPrefix="edit-user"
+                    regions={regions}
+                    selectedIds={field.value}
+                    onChange={field.onChange}
+                    error={editForm.formState.errors.regionIds?.message}
+                  />
+                )}
+              />
+            ) : (
+              <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                Administrators automatically have access to all regions.
+              </div>
+            )}
 
             <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2.5">
               <Label htmlFor="edit-user-active" className="cursor-pointer">
@@ -894,56 +1072,46 @@ function UserFormDialog({
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="create-user-role">Role</Label>
-                <Controller
-                  control={createForm.control}
-                  name="role"
-                  render={({ field }) => (
-                    <Select value={field.value} onValueChange={field.onChange}>
-                      <SelectTrigger id="create-user-role">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectItem value="kiosk">Kiosk</SelectItem>
-                          <SelectItem value="admin">Admin</SelectItem>
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  )}
-                />
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="create-user-cluster">Assigned Region</Label>
-                <Controller
-                  control={createForm.control}
-                  name="assignedCluster"
-                  render={({ field }) => (
-                    <Select
-                      value={field.value || UNSCOPED_VALUE}
-                      onValueChange={(v) => field.onChange(v === UNSCOPED_VALUE ? null : v)}
-                    >
-                      <SelectTrigger id="create-user-cluster">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectItem value={UNSCOPED_VALUE}>All Regions</SelectItem>
-                          {regions.map((r) => (
-                            <SelectItem key={r.id} value={r.name}>
-                              {r.name}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  )}
-                />
-              </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="create-user-role">Role</Label>
+              <Controller
+                control={createForm.control}
+                name="role"
+                render={({ field }) => (
+                  <Select value={field.value} onValueChange={field.onChange}>
+                    <SelectTrigger id="create-user-role">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value="kiosk">Kiosk</SelectItem>
+                        <SelectItem value="admin">Admin</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                )}
+              />
             </div>
+
+            {createRole === 'kiosk' ? (
+              <Controller
+                control={createForm.control}
+                name="regionIds"
+                render={({ field }) => (
+                  <RegionMultiSelect
+                    idPrefix="create-user"
+                    regions={regions}
+                    selectedIds={field.value ?? []}
+                    onChange={field.onChange}
+                    error={createForm.formState.errors.regionIds?.message}
+                  />
+                )}
+              />
+            ) : (
+              <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                Administrators automatically have access to all regions.
+              </div>
+            )}
 
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

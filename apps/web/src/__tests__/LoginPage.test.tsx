@@ -14,7 +14,7 @@ const authState: {
     username: string;
     displayName: string;
     role: 'admin' | 'kiosk';
-    assignedCluster: string | null;
+    assignedRegions: string[];
   };
   accessToken: string | null;
   isBooting: boolean;
@@ -59,15 +59,8 @@ describe('LoginPage', () => {
     renderLogin();
 
     expect(screen.queryByText(/default password|demo|1234/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/Aarif Shaik/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /github\.com\/aarifshaik/i })).toHaveAttribute(
-      'href',
-      'https://github.com/Aarifshaik'
-    );
-    expect(screen.getByRole('link', { name: /skaarif\.10@gmail\.com/i })).toHaveAttribute(
-      'href',
-      'mailto:skaarif.10@gmail.com'
-    );
+    expect(screen.getByText(/Rafeeq Mohammad/)).toBeInTheDocument();
+    expect(screen.getByText(/Powered by/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /sign in/i }));
 
@@ -97,7 +90,7 @@ describe('LoginPage', () => {
       username: 'kiosk.vja',
       displayName: 'Vijayawada Desk',
       role: 'kiosk',
-      assignedCluster: 'Vijayawada',
+      assignedRegions: ['Vijayawada'],
     });
 
     renderLogin();

@@ -5,8 +5,8 @@ import { eq } from 'drizzle-orm';
 import type { AuthUser } from '@markme/shared';
 import type { AppEnv } from '../config/env.js';
 import type { AppDatabase } from '../db/index.js';
-import { toAuthUser } from '../db/mappers.js';
 import { users } from '../db/schema.js';
+import { buildAuthUser } from '../services/userRegions.js';
 import { ForbiddenError, UnauthorizedError } from '../utils/errors.js';
 
 declare global {
@@ -21,16 +21,16 @@ export interface AccessTokenPayload {
   sub: string;
   username: string;
   role: 'admin' | 'kiosk';
-  assignedCluster: string | null;
   displayName: string;
 }
 
 export function signAccessToken(user: AuthUser, secret: string): string {
+  // Region assignments are intentionally NOT embedded: they are resolved from the DB per request
+  // so admin changes apply immediately instead of after the token expires.
   return jwt.sign(
     {
       username: user.username,
       role: user.role,
-      assignedCluster: user.assignedCluster,
       displayName: user.displayName,
     },
     secret,
@@ -86,7 +86,7 @@ export function createRequireAuth(db: AppDatabase, config: Pick<AppEnv, 'jwtAcce
       throw new UnauthorizedError('User account is inactive or no longer exists', 'ACCOUNT_INACTIVE');
     }
 
-    req.user = toAuthUser(userRow);
+    req.user = buildAuthUser(db, userRow);
     next();
   };
 }

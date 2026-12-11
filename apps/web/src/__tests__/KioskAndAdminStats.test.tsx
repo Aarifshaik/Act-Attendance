@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { MotionConfig } from 'motion/react';
@@ -26,13 +26,13 @@ let mockUser: {
   username: string;
   displayName: string;
   role: 'admin' | 'kiosk';
-  assignedCluster: string | null;
+  assignedRegions: string[];
 } = {
   id: 2,
   username: 'desk.vja',
   displayName: 'Vijayawada Desk',
   role: 'kiosk',
-  assignedCluster: 'Vijayawada',
+  assignedRegions: ['Vijayawada'],
 };
 
 vi.mock('@/contexts/AuthContext', () => ({
@@ -100,6 +100,8 @@ const vijayawadaEmployees: EmployeeWithAttendance[] = [
       markedByName: 'Vijayawada Desk',
       markedAt: '2026-12-09T09:00:00.000Z',
       version: 1,
+      regionChange: false,
+      checkedInRegion: null,
     },
   },
   {
@@ -133,7 +135,21 @@ const allEmployees: EmployeeWithAttendance[] = [
     isWalkIn: false,
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
-    attendanceRecord: null,
+    attendanceRecord: {
+      employee: true,
+      spouse: false,
+      kid1: false,
+      kid2: false,
+      kid3: false,
+      kidNames: {},
+      others: [],
+      markedBy: 'desk.vja',
+      markedByName: 'Vijayawada Desk',
+      markedAt: '2026-12-09T09:10:00.000Z',
+      version: 1,
+      regionChange: true,
+      checkedInRegion: 'Vijayawada',
+    },
   },
 ];
 
@@ -142,27 +158,22 @@ describe('Kiosk & Admin Stats and Flows', () => {
     vi.clearAllMocks();
   });
 
-  it('renders KioskPage KPIs, breakdown table, All Regions toggle, and warning dialogs', async () => {
+  it('renders KioskPage KPIs, strict region badge (no All Regions toggle), and warning dialogs', async () => {
     const user = userEvent.setup();
     mockUser = {
       id: 2,
       username: 'desk.vja',
       displayName: 'Vijayawada Desk',
       role: 'kiosk',
-      assignedCluster: 'Vijayawada',
+      assignedRegions: ['Vijayawada'],
     };
 
-    vi.mocked(employeesApi.list)
-      .mockResolvedValueOnce({
-        employees: vijayawadaEmployees,
-        regions,
-        syncedAt: '2026-12-09T09:10:00.000Z',
-      })
-      .mockResolvedValueOnce({
-        employees: allEmployees,
-        regions,
-        syncedAt: '2026-12-09T09:11:00.000Z',
-      });
+    vi.mocked(employeesApi.list).mockResolvedValueOnce({
+      employees: vijayawadaEmployees,
+      regions: [regions[0]],
+      employeeIds: ['15424', '29596'],
+      syncedAt: '2026-12-09T09:10:00.000Z',
+    });
 
     render(
       <MotionConfig reducedMotion="always">
@@ -173,12 +184,11 @@ describe('Kiosk & Admin Stats and Flows', () => {
     );
 
     expect(await screen.findByText('Bhaskar Aechuri')).toBeInTheDocument();
-    expect(screen.getByText(/Aarif Shaik/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /github\.com\/aarifshaik/i })).toHaveAttribute(
-      'href',
-      'https://github.com/Aarifshaik'
-    );
-    expect(employeesApi.list).toHaveBeenCalledWith('Vijayawada');
+    expect(employeesApi.list).toHaveBeenCalledWith();
+    expect(mockSocket.emit).not.toHaveBeenCalledWith('subscribe:all');
+
+    // All Regions toggle is removed
+    expect(screen.queryByRole('switch', { name: 'All Regions' })).not.toBeInTheDocument();
 
     // Stats assertions: Expected = 3, Present = 4 (emp+spouse+kid1+1 other), Ineligible = 1
     expect(screen.getByText('Expected Headcount')).toBeInTheDocument();
@@ -202,17 +212,36 @@ describe('Kiosk & Admin Stats and Flows', () => {
       'bg-destructive'
     );
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  });
 
-    // Toggling "All Regions" switch reloads all regions & updates socket subscription
-    const allRegionsSwitch = screen.getByRole('switch', { name: 'All Regions' });
-    expect(allRegionsSwitch).not.toBeChecked();
-    await user.click(allRegionsSwitch);
+  it('renders multi-region filter and Region Change badge on KioskPage', async () => {
+    mockUser = {
+      id: 3,
+      username: 'desk.multi',
+      displayName: 'Multi Desk',
+      role: 'kiosk',
+      assignedRegions: ['Vijayawada', 'Nellore'],
+    };
 
-    await waitFor(() => {
-      expect(employeesApi.list).toHaveBeenLastCalledWith(null);
-      expect(mockSocket.emit).toHaveBeenCalledWith('subscribe:all');
+    vi.mocked(employeesApi.list).mockResolvedValueOnce({
+      employees: allEmployees,
+      regions,
+      employeeIds: ['15424', '29596', '18682'],
+      syncedAt: '2026-12-09T09:12:00.000Z',
     });
+
+    render(
+      <MotionConfig reducedMotion="always">
+        <MemoryRouter initialEntries={['/kiosk']}>
+          <KioskPage />
+        </MemoryRouter>
+      </MotionConfig>
+    );
+
     expect(await screen.findByText('Sukesh Kumar')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Filter by assigned region' })).toBeInTheDocument();
+    expect(screen.getByText('Region Change')).toBeInTheDocument();
+    expect(screen.getByText('Checked in: Vijayawada')).toBeInTheDocument();
   });
 
   it('renders AdminPage overview stats, clickable region cards, and 4 spring tabs', async () => {
@@ -222,12 +251,13 @@ describe('Kiosk & Admin Stats and Flows', () => {
       username: 'admin',
       displayName: 'Event Admin',
       role: 'admin',
-      assignedCluster: null,
+      assignedRegions: [],
     };
 
     vi.mocked(employeesApi.list).mockResolvedValueOnce({
       employees: allEmployees,
       regions,
+      employeeIds: ['15424', '29596', '18682'],
       syncedAt: '2026-12-09T09:15:00.000Z',
     });
 
